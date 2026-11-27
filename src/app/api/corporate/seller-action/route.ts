@@ -60,10 +60,13 @@ export async function POST(request: Request) {
     }
 
     const updatedSeller = await prisma.$transaction(async (tx) => {
+      // NOTE: verificationStatus (email/mobile verification) is intentionally
+      // NOT touched here. Corporate approval (APPROVED/ACTIVE) and verification
+      // (VERIFIED/PENDING_VERIFICATION) are independent dimensions per the
+      // marketplace approval workflow. Approving a seller sets status=ACTIVE
+      // only; their verification status is whatever they achieved through the
+      // email/mobile OTP flow.
       const sellerUpdateData: Record<string, any> = { status };
-      if (status === 'ACTIVE') {
-        sellerUpdateData.verificationStatus = 'VERIFIED';
-      }
 
       const seller = await tx.seller.update({
         where: { id: sellerId },
@@ -111,7 +114,7 @@ export async function POST(request: Request) {
           actor: approvingExecutive || actingUserId || 'unknown',
           reason: 'Corporate approval action: ' + action,
           before: { status: existing.status, verificationStatus: existing.verificationStatus },
-          after: { status, verificationStatus: status === 'ACTIVE' ? 'VERIFIED' : existing.verificationStatus },
+          after: { status, verificationStatus: existing.verificationStatus },
         },
       });
 
