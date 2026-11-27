@@ -6,8 +6,11 @@
  *   Seller.status           = account/approval status (PENDING / ACTIVE / SUSPENDED / REJECTED / BLOCKED)
  *   Seller.verificationStatus = verification status (PENDING_VERIFICATION / VERIFIED)
  *
- *   An approved seller must have status='ACTIVE' AND verificationStatus='VERIFIED'.
- *   The corporate approve action (/api/corporate/seller-action) writes both fields.
+ *   Corporate approval sets status='ACTIVE' (authoritative login condition).
+ *   Verification status (PENDING_VERIFICATION / VERIFIED) is independent —
+ *   an approved seller does NOT require email verification to log in.
+ *   The corporate approve action (/api/corporate/seller-action) writes status only;
+ *   verificationStatus is set only through the separate email/mobile OTP flow.
  *
  *   Legacy rows may have:
  *     - status='APPROVED' (old spelling, should be 'ACTIVE')
@@ -92,15 +95,10 @@ async function main() {
       changes.status = 'ACTIVE';
     }
 
-    // Rule 2: If status is ACTIVE (or was just normalized to ACTIVE),
-    // verificationStatus must be VERIFIED
-    const finalStatus = changes.status || status;
-    if (finalStatus === 'ACTIVE' && verification !== 'VERIFIED') {
-      changes.verificationStatus = 'VERIFIED';
-    }
-
-    // Only ACTIVE/APPROVED sellers need verification. PENDING/REJECTED/SUSPENDED/BLOCKED
-    // sellers are left untouched per policy — approval remains an executive action.
+    // Rule 2 (REMOVED): verificationStatus is independent of status.
+    // Corporate approval (ACTIVE) does NOT require email verification.
+    // PENDING/REJECTED/SUSPENDED/BLOCKED sellers are left untouched —
+    // approval remains an executive action; verification remains a separate OTP flow.
 
     if (Object.keys(changes).length > 0) {
       fixes.push({
@@ -192,9 +190,7 @@ async function main() {
   });
   const stillBad = remaining.filter(
     (s) =>
-      String(s.status).toUpperCase() === 'APPROVED' ||
-      (String(s.status).toUpperCase() === 'ACTIVE' &&
-        String(s.verificationStatus).toUpperCase() !== 'VERIFIED')
+      String(s.status).toUpperCase() === 'APPROVED'
   );
 
   console.log(

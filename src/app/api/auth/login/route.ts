@@ -168,8 +168,10 @@ export async function POST(request: Request) {
       const sellerStatus = String(dbUser.sellerProfile.status || '').toUpperCase();
       const verificationStatus = String(dbUser.sellerProfile.verificationStatus || '').toUpperCase();
 
-      // PENDING_VERIFICATION on a non-active seller means email not yet verified
-      if (verificationStatus === 'PENDING_VERIFICATION' && sellerStatus !== 'ACTIVE') {
+      // PENDING_VERIFICATION on a non-approved/non-active seller means email not yet verified.
+      // Corporate approval (status ACTIVE or APPROVED) is the authoritative login condition —
+      // email verification is NOT mandatory after an executive approves the seller.
+      if (verificationStatus === 'PENDING_VERIFICATION' && sellerStatus !== 'ACTIVE' && sellerStatus !== 'APPROVED') {
         logAuthError('EMAIL_NOT_VERIFIED', request, undefined, {
           stage: 'status_check',
           sellerStatus,

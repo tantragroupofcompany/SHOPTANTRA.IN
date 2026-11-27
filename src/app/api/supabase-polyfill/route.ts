@@ -949,28 +949,22 @@ export async function POST(request: Request) {
       // ---------------------------------------------------------------------
       // STATUS CONSISTENCY GUARD (sellers table):
       //
-      // Business rule (single status model):
+      // Business rule (independent dimensions):
       //  * Account/approval status  = Seller.status  (PENDING → ACTIVE/APPROVED →
       //    REJECTED / SUSPENDED / BLOCKED)
       //  * Verification status      = Seller.verificationStatus (PENDING_VERIFICATION → VERIFIED)
-      //  * Approving/activating a seller COMPLETES verification (corporate/seller-action
-      //    already does this; this guard makes the invariant hold for ANY writer,
-      //    including the Admin panel toggle, seeds and legacy clients).
+      //  * These are INDEPENDENT: corporate approval (ACTIVE/APPROVED) does NOT
+      //    require email/mobile verification. Verification is a separate OTP flow.
       //
-      // Without this guard, a writer that only sets `status=ACTIVE` leaves
-      // `verificationStatus=PENDING_VERIFICATION`, producing contradictory rows
-      // that the Corporate Approval Center shows as “ACTIVE + Unverified”.
+      // The guard only normalizes boolean/string verificationStatus values —
+      // it never forces verificationStatus = 'VERIFIED' just because status
+      // is ACTIVE or APPROVED.
       // ---------------------------------------------------------------------
       if (table === 'sellers') {
         if (data.verificationStatus !== undefined) {
           if (data.verificationStatus === true) data.verificationStatus = 'VERIFIED';
           else if (data.verificationStatus === false) data.verificationStatus = 'PENDING_VERIFICATION';
           else if (typeof data.verificationStatus === 'string') data.verificationStatus = data.verificationStatus.toUpperCase();
-        } else if (
-          typeof data.status === 'string' &&
-          ['ACTIVE', 'APPROVED'].includes(data.status.toUpperCase())
-        ) {
-          data.verificationStatus = 'VERIFIED';
         }
       }
 

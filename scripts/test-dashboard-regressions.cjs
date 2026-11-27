@@ -181,8 +181,7 @@ console.log('\n[3] Seller write-path publication policy');
 function initialStatus(seller) {
   const eligible =
     !!seller &&
-    ['ACTIVE', 'APPROVED'].includes(String(seller.status || '').toUpperCase()) &&
-    String(seller.verificationStatus || '').toUpperCase() === 'VERIFIED';
+    ['ACTIVE', 'APPROVED'].includes(String(seller.status || '').toUpperCase());
   return eligible ? 'ACTIVE' : 'PENDING';
 }
 
@@ -204,10 +203,14 @@ check('a suspended seller is held PENDING', () => {
     'PENDING'
   );
 });
-check('an unverified seller is held PENDING', () => {
+check('an ACTIVE seller publishes regardless of verification status', () => {
   assert.strictEqual(
     initialStatus({ status: 'ACTIVE', verificationStatus: 'PENDING_VERIFICATION' }),
-    'PENDING'
+    'ACTIVE'
+  );
+  assert.strictEqual(
+    initialStatus({ status: 'ACTIVE', verificationStatus: 'VERIFIED' }),
+    'ACTIVE'
   );
 });
 check('a seller with no account row fails closed to PENDING', () => {
