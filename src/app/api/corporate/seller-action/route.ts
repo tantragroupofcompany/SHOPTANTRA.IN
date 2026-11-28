@@ -31,19 +31,37 @@ export async function POST(request: Request) {
     }
 
     const rawStatus = String(existing.status || '').toUpperCase();
-    if (rawStatus === 'REJECTED' || rawStatus === 'BLOCKED' || rawStatus === 'SUSPENDED') {
-      if (action.toLowerCase() === 'approve') {
-        return NextResponse.json(
-          { success: false, error: 'Cannot approve a seller whose status is already ' + rawStatus },
-          { status: 409 }
-        );
-      }
+
+    // Approve/restore can only move a seller TO ACTIVE from PENDING.
+    // REJECTED/BLOCKED/SUSPENDED sellers must first be individually unsuspended/unblocked.
+    if ((action.toLowerCase() === 'approve' || action.toLowerCase() === 'restore') &&
+        (rawStatus === 'REJECTED' || rawStatus === 'BLOCKED' || rawStatus === 'SUSPENDED')) {
+      return NextResponse.json(
+        { success: false, error: 'Cannot approve a seller whose status is already ' + rawStatus + '. Use unsuspend/unblock first.' },
+        { status: 409 }
+      );
+    }
+
+    // Unsuspend only applies to SUSPENDED sellers; unblock only to BLOCKED sellers.
+    if (action.toLowerCase() === 'unsuspend' && rawStatus !== 'SUSPENDED') {
+      return NextResponse.json(
+        { success: false, error: 'Only suspended sellers can be unsuspended. Current status: ' + rawStatus },
+        { status: 409 }
+      );
+    }
+    if (action.toLowerCase() === 'unblock' && rawStatus !== 'BLOCKED') {
+      return NextResponse.json(
+        { success: false, error: 'Only blocked sellers can be unblocked. Current status: ' + rawStatus },
+        { status: 409 }
+      );
     }
 
     let status: string;
     switch (String(action).toLowerCase()) {
       case 'approve':
       case 'restore':
+      case 'unsuspend':
+      case 'unblock':
         status = 'ACTIVE';
         break;
       case 'reject':
