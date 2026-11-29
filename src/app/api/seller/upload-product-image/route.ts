@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { prisma } from '../../../../lib/prisma';
 import { requireSellerScope } from '../../../../lib/sellerAuth';
 
 /**
@@ -26,11 +25,12 @@ import { requireSellerScope } from '../../../../lib/sellerAuth';
 
 /** Lazily build the admin client so a missing config cannot crash the module. */
 function getSupabaseAdmin(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
+  let url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
   if (!url || !key || !/^https?:\/\/.+/.test(url)) {
     return null;
   }
+  url = url.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
   return createClient(url, key);
 }
 
@@ -64,10 +64,10 @@ export async function POST(request: Request) {
       (formData.get('sellerId') as string | null) ||
       (formData.get('userId') as string | null);
 
-    if (!(file instanceof File) && !(file instanceof Blob)) {
+    if (!file || typeof file === 'string') {
       return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
     }
-    const upload = file as File;
+    const upload = file as unknown as File;
 
     const mime = String((upload as any).type || '').toLowerCase();
     const kind = ALLOWED_TYPES[mime];

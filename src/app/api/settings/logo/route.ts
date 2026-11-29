@@ -11,9 +11,10 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
  * Mirrors src/app/api/seller/upload-logo/route.ts.
  */
 function getSupabaseAdmin(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
+  let url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
   if (!url || !key || !/^https?:\/\/.+/i.test(url)) return null;
+  url = url.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
   return createClient(url, key);
 }
 

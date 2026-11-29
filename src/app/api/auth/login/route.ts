@@ -156,6 +156,7 @@ export async function POST(request: Request) {
     // 4. Check status if this identity owns a seller profile.
     //    APPROVED + ACTIVE + VERIFIED = LOGIN ALLOWED
     //    PENDING / REJECTED / SUSPENDED / BLOCKED = LOGIN BLOCKED WITH CLEAR MESSAGE
+    let effectiveRole: string = 'BUYER';
     if (dbUser.sellerProfile) {
       // Check User.isActive flag (account enable/disable)
       if (dbUser.isActive === false) {
@@ -225,7 +226,6 @@ export async function POST(request: Request) {
         }, { status: 403 });
       }
 
-      let effectiveRole: string;
       // Only ACTIVE or APPROVED sellers may log in
       if (sellerStatus === 'ACTIVE' || sellerStatus === 'APPROVED') {
         effectiveRole = 'SELLER';
@@ -257,7 +257,7 @@ export async function POST(request: Request) {
     } else {
       // No seller profile — if accountType=SELLER was requested, already blocked above.
       // Otherwise BUYER-only login proceeds.
-      effectiveRole = accountType ? String(accountType).toUpperCase() : dbUser.role;
+      effectiveRole = accountType ? String(accountType).toUpperCase() : (dbUser.role || 'BUYER');
     }
 
     const sellerProfileId = dbUser.sellerProfile?.id || null;

@@ -81,8 +81,8 @@ check('SUSPENDED seller is NOT eligible', () => {
 check('BLOCKED seller is NOT eligible', () => {
   assert.strictEqual(isSellerEligibleForAutoPublish({ status: 'BLOCKED', verificationStatus: 'VERIFIED' }), false);
 });
-check('ACTIVE seller is eligible regardless of verification status', () => {
-  assert.strictEqual(isSellerEligibleForAutoPublish({ status: 'ACTIVE', verificationStatus: 'PENDING_VERIFICATION' }), true);
+check('ACTIVE seller requires VERIFIED status for auto-publish', () => {
+  assert.strictEqual(isSellerEligibleForAutoPublish({ status: 'ACTIVE', verificationStatus: 'PENDING_VERIFICATION' }), false);
   assert.strictEqual(isSellerEligibleForAutoPublish({ status: 'ACTIVE', verificationStatus: 'VERIFIED' }), true);
 });
 check('null seller is NOT eligible', () => {

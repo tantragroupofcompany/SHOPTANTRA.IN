@@ -3,6 +3,7 @@ import { prisma } from '../../../../lib/prisma';
 import { requireRole } from '../../../../middleware/index';
 import { classifyDbError } from '../../../../lib/authUtils';
 import { sendApprovalEmail } from '../../../../lib/email';
+import { ensureSchema } from '../../../../lib/dbBootstrap';
 
 const CORPORATE_APPROVERS = ['FOUNDER', 'CEO_MD', 'CHAIRMAN'];
 let approvingExecutive: string | null = null;
@@ -15,6 +16,12 @@ export async function POST(request: Request) {
   if (actingUserId) approvingExecutive = actingUserId;
 
   try {
+    try {
+      await ensureSchema();
+    } catch (schemaErr: any) {
+      console.warn('[corporate/seller-action] Schema bootstrap warning:', schemaErr?.message || schemaErr);
+    }
+
     const body = await request.json();
     const { sellerId, action } = body || {};
 
@@ -122,7 +129,12 @@ export async function POST(request: Request) {
         }
       }
 
-      await tx.auditLog.create({
+      return seller;
+    });
+
+    // Record audit log outside the transaction so audit telemetry never blocks approval
+    try {
+      await prisma.auditLog.create({
         data: {
           operation: status === 'ACTIVE' ? 'SELLER_APPROVED' :
             (status === 'REJECTED' ? 'SELLER_REJECTED' :
@@ -135,9 +147,9 @@ export async function POST(request: Request) {
           after: { status, verificationStatus: existing.verificationStatus },
         },
       });
-
-      return seller;
-    });
+    } catch (auditErr: any) {
+      console.warn('[corporate/seller-action] AuditLog write warning (approval preserved):', auditErr?.message || auditErr);
+    }
 
     (async () => {
       try {

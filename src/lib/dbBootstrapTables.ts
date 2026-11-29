@@ -57,6 +57,38 @@ export async function ensureMarketplaceTables(): Promise<void> {
   )`,
   `CREATE INDEX IF NOT EXISTS "DownloadAnalytics_platform_idx" ON "DownloadAnalytics" ("platform")`,
   `CREATE INDEX IF NOT EXISTS "DownloadAnalytics_downloadedAt_idx" ON "DownloadAnalytics" ("downloadedAt")`,
+  // --- AuditLog: corporate & moderation audit trail ---
+  `CREATE TABLE IF NOT EXISTS "AuditLog" (
+      "id"         TEXT PRIMARY KEY DEFAULT gen_random_uuid(),
+      "operation"  TEXT NOT NULL,
+      "model"      TEXT NOT NULL,
+      "targetId"   TEXT,
+      "actor"      TEXT,
+      "reason"     TEXT,
+      "before"     JSONB,
+      "after"      JSONB,
+      "createdAt"  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "AuditLog_operation_model_idx" ON "AuditLog" ("operation", "model")`,
+  `CREATE INDEX IF NOT EXISTS "AuditLog_createdAt_idx" ON "AuditLog" ("createdAt")`,
+  // --- Review unique constraint (one review per user per product) ---
+  `DO $$
+  DECLARE
+    dup_count INTEGER;
+  BEGIN
+    SELECT COUNT(*) INTO dup_count
+    FROM (
+      SELECT "productId", "userId"
+      FROM "Review"
+      GROUP BY "productId", "userId"
+      HAVING COUNT(*) > 1
+    ) d;
+    IF dup_count = 0 AND NOT EXISTS (
+      SELECT 1 FROM pg_constraint WHERE conname = 'Review_productId_userId_key'
+    ) THEN
+      ALTER TABLE "Review" ADD CONSTRAINT "Review_productId_userId_key" UNIQUE ("productId", "userId");
+    END IF;
+  END $$;`,
 ];
 
   for (const sql of statements) {

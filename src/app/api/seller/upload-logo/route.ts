@@ -9,11 +9,12 @@ import { requireSellerScope } from '../../../../lib/sellerAuth';
  * import time and break unrelated routes.
  */
 function getSupabaseAdmin(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
+  let url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
   if (!url || !key || !/^https?:\/\/.+/.test(url)) {
     return null;
   }
+  url = url.replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
   return createClient(url, key);
 }
 
@@ -29,7 +30,8 @@ export async function POST(request: Request) {
 
     // 1. Validation checks
     const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    if (!allowedTypes.includes(file.type)) {
+    const mime = (file.type || '').toLowerCase().split(';')[0].trim();
+    if (!allowedTypes.includes(mime)) {
       return NextResponse.json({ error: 'Invalid file type. Only JPG, JPEG, PNG, and WEBP are allowed.' }, { status: 400 });
     }
 
@@ -70,7 +72,7 @@ export async function POST(request: Request) {
     // Do this AFTER the seller lookup so an unknown userId never burns
     // storage reads/deletes or reveals anything about the bucket.
     const fileExt = file.name.split('.').pop() || 'png';
-    const fileName = `${userId}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${fileExt}`;
+    const fileName = `${scope.sellerId || userId || 'seller'}-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${fileExt}`;
 
     // 5. Convert File to ArrayBuffer
     const buffer = Buffer.from(await file.arrayBuffer());
@@ -98,10 +100,10 @@ export async function POST(request: Request) {
     }
 
     // 8. Upload to Supabase Storage
-    const { data: uploadData, error: uploadError } = await supabaseAdmin.storage
+    const { error: uploadError } = await supabaseAdmin.storage
       .from('logos')
       .upload(fileName, buffer, {
-        contentType: file.type,
+        contentType: mime,
         upsert: true
       });
 

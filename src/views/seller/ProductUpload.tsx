@@ -217,7 +217,9 @@ const ProductUpload = () => {
     try {
       const body = new FormData();
       body.append('file', file);
-      body.append('userId', profile.id);
+      if (profile?.id) {
+        body.append('userId', profile.id);
+      }
       const res = await fetch('/api/seller/upload-product-image', {
         method: 'POST',
         body,
@@ -711,7 +713,7 @@ const ProductUpload = () => {
                   <Button
                     type="button"
                     onClick={() => handleSetPrimary(index)}
-                    variant={image.isPrimary ? 'default' : 'outline'}
+                    variant={image.isPrimary ? 'primary' : 'outline'}
                     size="sm"
                   >
                     {image.isPrimary ? 'Primary' : 'Set Primary'}

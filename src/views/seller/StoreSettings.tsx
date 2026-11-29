@@ -314,7 +314,9 @@ const StoreSettings = () => {
             const uploadFile = new File([blob], file.name, { type: 'image/jpeg' });
             const formData = new FormData();
             formData.append('file', uploadFile);
-            formData.append('userId', profile.id);
+            if (profile?.id || user?.id) {
+              formData.append('userId', profile?.id || user?.id || '');
+            }
 
             try {
               const res = await fetch('/api/seller/upload-logo', {
