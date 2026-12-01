@@ -85,15 +85,14 @@ export async function POST(request: Request) {
 
   try {
     // Make sure additive marketplace schema exists before querying Seller relations.
-    // Wrap in try/catch so a schema/bootstrap failure does not mask a valid login.
+    // Wrap in try/catch so a schema/bootstrap failure does not block a valid login.
     try {
       await ensureSchema();
     } catch (schemaErr: any) {
-      logAuthError('AUTHENTICATION_SERVER_ERROR', request, schemaErr, { stage: 'schema_bootstrap', requestId });
-      return NextResponse.json(
-        { error: AUTH_ERROR_MESSAGES.AUTHENTICATION_SERVER_ERROR },
-        { status: 503 }
-      );
+      // Schema bootstrap failure must NEVER block login — only warn and continue.
+      // The user's credentials and seller status check can still proceed with existing tables.
+      logAuthError('AUTHENTICATION_SERVER_ERROR', request, schemaErr, { stage: 'schema_bootstrap', requestId, note: 'non-fatal, login continues' });
+      console.warn('[login] Schema bootstrap warning (non-fatal):', schemaErr?.message || schemaErr);
     }
 
     if (!JWT_SECRET) {

@@ -5,7 +5,7 @@ import {
   TrendingUp, BarChart3, Settings, LogOut, Bell, XCircle, RefreshCw, Menu,
   IndianRupee, Shield, Activity, UserCheck, PackageCheck, ClipboardList,
   CreditCard, PieChart, Lock, FileText, Globe, Building2, UserCog,
-  Megaphone, Tag, KeyRound, Sparkles, Monitor
+  Megaphone, Tag, KeyRound, Sparkles, Monitor, Download, AlertCircle, CheckCircle2
 } from 'lucide-react';
 
 interface DashboardData {
@@ -32,6 +32,7 @@ const navItems = [
   { label: 'Dashboard', icon: LayoutDashboard, id: 'dashboard' },
   { label: 'Seller Approval', icon: UserCheck, id: 'sellers' },
   { label: 'Product Approval', icon: PackageCheck, id: 'products' },
+  { label: 'Seller Documents', icon: FileText, id: 'documents' },
   { label: 'Finance', icon: CreditCard, id: 'finance' },
   { label: 'Shipping', icon: Truck, id: 'shipping' },
   { label: 'Analytics', icon: PieChart, id: 'analytics' },
@@ -56,6 +57,11 @@ export default function CorporateDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [refreshing, setRefreshing] = useState(false);
+  // Seller Documents tab state
+  const [docs, setDocs] = useState<any[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [docsFilter, setDocsFilter] = useState('');
+  const [regenLoading, setRegenLoading] = useState<string | null>(null);
 
   useEffect(() => {
     verifyAndLoad();
@@ -85,6 +91,49 @@ export default function CorporateDashboard() {
       else { setData(null); }
     } catch (e) { console.error('Dashboard load error:', e); setData(null); }
     finally { setRefreshing(false); }
+  }
+
+  async function loadDocs(sellerId?: string) {
+    setDocsLoading(true);
+    try {
+      const url = sellerId
+        ? `/api/corporate/seller-documents?sellerId=${encodeURIComponent(sellerId)}`
+        : '/api/corporate/seller-documents';
+      const res = await fetch(url, { credentials: 'include' });
+      const json = await res.json();
+      if (json.success && json.data) {
+        setDocs(json.data.documents || []);
+      } else {
+        setDocs([]);
+      }
+    } catch (e) {
+      console.error('Docs load error:', e);
+      setDocs([]);
+    } finally {
+      setDocsLoading(false);
+    }
+  }
+
+  async function handleRegenerate(sellerId: string) {
+    setRegenLoading(sellerId);
+    try {
+      const res = await fetch('/api/corporate/seller-documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sellerId }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setTimeout(() => loadDocs(), 3000); // reload after 3s
+      } else {
+        alert(json.error || 'Regeneration failed');
+      }
+    } catch (e) {
+      alert('Failed to trigger regeneration');
+    } finally {
+      setRegenLoading(null);
+    }
   }
 
   const handleLogout = async () => {
@@ -154,6 +203,7 @@ export default function CorporateDashboard() {
               onClick={() => {
                 if (item.id === 'sellers') { navigate('/corporate/sellers'); return; }
                 if (item.id === 'products') { navigate('/corporate/products'); return; }
+                if (item.id === 'documents') { setActiveTab('documents'); loadDocs(); setSidebarOpen(false); return; }
                 setActiveTab(item.id);
                 setSidebarOpen(false);
               }}
@@ -586,6 +636,131 @@ export default function CorporateDashboard() {
                   <div className="flex justify-between p-2 bg-gray-100/70 dark:bg-brand-navy-light/20 rounded"><span className="text-gray-400">Categories</span><span className="font-bold">{data.marketplace.totalCategories}</span></div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Seller Documents */}
+          {activeTab === 'documents' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-bold text-base flex items-center gap-2"><FileText size={18} className="text-orange-500" /> Seller Registration Documents</h2>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Filter by store name or email…"
+                    value={docsFilter}
+                    onChange={(e) => setDocsFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-brand-navy-light/20 bg-white dark:bg-brand-navy text-xs w-56 focus:outline-none focus:ring-1 focus:ring-orange-400"
+                  />
+                  <button
+                    onClick={() => loadDocs()}
+                    disabled={docsLoading}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-brand-navy text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 text-xs font-bold flex items-center gap-1"
+                  >
+                    <RefreshCw size={13} className={docsLoading ? 'animate-spin' : ''} /> Refresh
+                  </button>
+                </div>
+              </div>
+
+              {docsLoading ? (
+                <div className="p-10 text-center bg-white dark:bg-brand-navy rounded-xl border border-gray-100 dark:border-brand-navy-light/10 shadow-sm">
+                  <RefreshCw className="w-6 h-6 animate-spin text-orange-500 mx-auto" />
+                </div>
+              ) : docs.length === 0 ? (
+                <div className="p-10 text-center bg-white dark:bg-brand-navy rounded-xl border border-gray-100 dark:border-brand-navy-light/10 shadow-sm">
+                  <FileText className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                  <p className="text-gray-400 text-sm font-bold">No seller documents found.</p>
+                  <p className="text-xs text-gray-500 mt-1">Documents are generated when a new seller registers. Click Refresh to reload.</p>
+                </div>
+              ) : (
+                <div className="bg-white dark:bg-brand-navy rounded-xl border border-gray-100 dark:border-brand-navy-light/10 shadow-sm overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-gray-100 dark:bg-brand-navy-dark text-left text-[10px] uppercase tracking-wider text-gray-400">
+                          <th className="px-4 py-3">Seller / Business</th>
+                          <th className="px-4 py-3">Owner</th>
+                          <th className="px-4 py-3">Seller ID</th>
+                          <th className="px-4 py-3">Document Type</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3">Generated At</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {docs
+                          .filter((d) => {
+                            if (!docsFilter) return true;
+                            const f = docsFilter.toLowerCase();
+                            return (
+                              d.seller?.storeName?.toLowerCase().includes(f) ||
+                              d.seller?.owner?.email?.toLowerCase().includes(f) ||
+                              d.seller?.owner?.fullName?.toLowerCase().includes(f) ||
+                              d.sellerBusinessId?.toLowerCase().includes(f)
+                            );
+                          })
+                          .map((doc) => {
+                            const statusColor =
+                              doc.generationStatus === 'GENERATED'
+                                ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
+                                : doc.generationStatus === 'FAILED'
+                                ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
+                                : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-500/20 dark:text-yellow-400';
+                            return (
+                              <tr key={doc.id} className="border-t border-gray-100 dark:border-brand-navy-light/10 hover:bg-gray-50 dark:hover:bg-brand-navy-light/20 transition">
+                                <td className="px-4 py-3">
+                                  <p className="font-bold">{doc.seller?.storeName || '—'}</p>
+                                  <p className="text-[10px] text-gray-400">{[doc.seller?.city, doc.seller?.state].filter(Boolean).join(', ') || '—'}</p>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <p>{doc.seller?.owner?.fullName || '—'}</p>
+                                  <p className="text-gray-400">{doc.seller?.owner?.email || '—'}</p>
+                                </td>
+                                <td className="px-4 py-3 font-mono text-[10px]">{doc.sellerBusinessId || '—'}</td>
+                                <td className="px-4 py-3">
+                                  <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400 text-[10px] font-bold">
+                                    {doc.documentType || 'PDF'}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${statusColor}`}>
+                                    {doc.generationStatus}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-gray-400">
+                                  {doc.generatedAt ? new Date(doc.generatedAt).toLocaleString('en-IN') : '—'}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="flex justify-end gap-1.5">
+                                    {doc.downloadUrl && doc.generationStatus === 'GENERATED' ? (
+                                      <a
+                                        href={doc.downloadUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1"
+                                      >
+                                        <Download size={11} /> Download PDF
+                                      </a>
+                                    ) : null}
+                                    {(doc.generationStatus === 'FAILED' || doc.generationStatus === 'PENDING' || !doc.downloadUrl) && doc.sellerProfileId ? (
+                                      <button
+                                        onClick={() => handleRegenerate(doc.sellerProfileId)}
+                                        disabled={regenLoading === doc.sellerProfileId}
+                                        className="px-2.5 py-1 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 disabled:opacity-50"
+                                      >
+                                        <RefreshCw size={11} className={regenLoading === doc.sellerProfileId ? 'animate-spin' : ''} /> Regenerate
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Store, RefreshCw, CheckCircle2, XCircle, Ban, PauseCircle, PackageX } from 'lucide-react';
+import { ArrowLeft, Store, RefreshCw, CheckCircle2, XCircle, Ban, PauseCircle, PackageX, FileText, Download, X } from 'lucide-react';
 
 const FILTERS = [
   { key: 'all', label: 'All' },
@@ -39,6 +39,11 @@ export default function CorporateSellers() {
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState<string | null>(null);
 
+  // Documents modal state
+  const [docsModal, setDocsModal] = useState<{ sellerId: string; storeName: string } | null>(null);
+  const [docs, setDocs] = useState<any[]>([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -76,6 +81,21 @@ export default function CorporateSellers() {
       alert('Failed to update seller');
     } finally {
       setActing(null);
+    }
+  };
+
+  const openDocs = async (sellerId: string, storeName: string) => {
+    setDocsModal({ sellerId, storeName });
+    setDocsLoading(true);
+    setDocs([]);
+    try {
+      const res = await fetch(`/api/corporate/seller-documents?sellerId=${encodeURIComponent(sellerId)}`, { credentials: 'include' });
+      const json = await res.json();
+      setDocs(json.data?.documents || []);
+    } catch (e) {
+      setDocs([]);
+    } finally {
+      setDocsLoading(false);
     }
   };
 
@@ -136,6 +156,7 @@ export default function CorporateSellers() {
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Verification</th>
                     <th className="px-4 py-3">Joined</th>
+                    <th className="px-4 py-3">Docs</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -182,6 +203,9 @@ export default function CorporateSellers() {
                               <Ban size={12} /> Block
                             </button>
                           )}
+                          <button onClick={() => openDocs(s.id, s.storeName)} className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1">
+                            <FileText size={12} /> Docs
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -192,6 +216,63 @@ export default function CorporateSellers() {
           )}
         </div>
       </div>
+
+      {/* Seller Documents Modal */}
+      {docsModal && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setDocsModal(null)}>
+          <div className="bg-white dark:bg-[#1B3A6B] rounded-xl shadow-2xl w-full max-w-3xl max-h-[80vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 dark:border-white/10">
+              <h2 className="font-bold text-sm flex items-center gap-2 text-gray-800 dark:text-white">
+                <FileText size={16} className="text-orange-500" /> Documents — {docsModal.storeName}
+              </h2>
+              <button onClick={() => setDocsModal(null)} className="text-gray-400 hover:text-gray-600 dark:hover:text-white"><X size={18} /></button>
+            </div>
+            <div className="overflow-y-auto flex-1 p-4">
+              {docsLoading ? (
+                <div className="flex justify-center py-10"><RefreshCw className="w-6 h-6 animate-spin text-orange-500" /></div>
+              ) : docs.length === 0 ? (
+                <div className="text-center py-10">
+                  <FileText className="w-10 h-10 text-gray-400 mx-auto mb-3" />
+                  <p className="text-gray-400 text-sm">No documents found for this seller.</p>
+                  <p className="text-xs text-gray-500 mt-1">PDF is generated during registration. It may still be processing.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {docs.map((doc) => {
+                    const statusColor = doc.generationStatus === 'GENERATED'
+                      ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
+                      : doc.generationStatus === 'FAILED'
+                      ? 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400'
+                      : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-500/20 dark:text-yellow-400';
+                    return (
+                      <div key={doc.id} className="bg-gray-50 dark:bg-white/5 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs space-y-1">
+                          <p className="font-bold text-gray-800 dark:text-white">{doc.documentType || 'Registration PDF'}</p>
+                          <p className="text-gray-400">Seller ID: <span className="font-mono">{doc.sellerBusinessId || '—'}</span></p>
+                          <p className="text-gray-400">Generated: {doc.generatedAt ? new Date(doc.generatedAt).toLocaleString('en-IN') : '—'}</p>
+                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${statusColor}`}>{doc.generationStatus}</span>
+                        </div>
+                        <div className="flex gap-2">
+                          {doc.downloadUrl && doc.generationStatus === 'GENERATED' && (
+                            <a
+                              href={doc.downloadUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1"
+                            >
+                              <Download size={12} /> Download PDF
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
