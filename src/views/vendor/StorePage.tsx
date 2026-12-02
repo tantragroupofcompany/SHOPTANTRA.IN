@@ -51,7 +51,10 @@ const LoadingSkeleton = () => (
 );
 
 const ProductCard = ({ product }: { product: Product }) => (
-  <div className="bg-white rounded-lg shadow hover:shadow-lg transition-shadow duration-300 overflow-hidden">
+  <Link
+    to={`/product/${product.id}`}
+    className="bg-white rounded-lg shadow hover:shadow-lg transition-shadow duration-300 overflow-hidden block"
+  >
     <img
       src={product.image_url || 'https://images.pexels.com/photos/607812/pexels-photo-607812.jpeg'}
       alt={product.title}
@@ -63,20 +66,20 @@ const ProductCard = ({ product }: { product: Product }) => (
       </h3>
       <div className="flex items-center justify-between mb-3">
         <p className="text-xl font-bold text-orange-500">
-          ${product.price.toFixed(2)}
+          ₹{Number(product.price || 0).toLocaleString('en-IN')}
         </p>
         <div className="flex items-center gap-1">
           <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
           <span className="text-sm font-medium text-gray-700">
-            {product.rating.toFixed(1)}
+            {Number(product.rating ?? 4.5).toFixed(1)}
           </span>
         </div>
       </div>
-      <button className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg font-medium transition-colors duration-200">
-        Add to Cart
-      </button>
+      <span className="block text-center w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg font-medium transition-colors duration-200">
+        View Product
+      </span>
     </div>
-  </div>
+  </Link>
 );
 
 const ReviewCard = ({ review }: { review: Review }) => (

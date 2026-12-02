@@ -32,7 +32,7 @@ export async function POST(request: Request) {
 
     let totalWeight = 0;
     let maxShippingCost = 0;
-    const errors: string[] = [];
+    let allWarehousesVerified = true;
     const courierOptionsMap: Record<string, { rate: number; days: number; name: string }> = {};
 
     for (const item of cartItems) {
@@ -51,14 +51,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: `Product not found: ${item.productId}` }, { status: 404 });
       }
 
-      // Requirement: Prevent seller from receiving orders without verified warehouse
       const pickupAddress = dbProduct.seller?.pickupAddress;
-      if (!pickupAddress || pickupAddress.verificationStatus !== 'VERIFIED') {
-        return NextResponse.json({
-          success: false,
-          error: `Seller warehouse for "${dbProduct.title}" is not verified. Warehouse verification status is currently ${pickupAddress?.verificationStatus || 'PENDING'}. Order cannot be processed.`
-        }, { status: 400 });
-      }
+      const warehouseVerified = Boolean(pickupAddress && pickupAddress.verificationStatus === 'VERIFIED');
+      if (!warehouseVerified) allWarehousesVerified = false;
+      const originPincode = pickupAddress?.pincode || dbProduct.seller?.pincode || '395002';
 
       // Calculate weight for this item (default 0.5kg if not specified)
       const weight = dbProduct.weight ? dbProduct.weight * item.quantity : 0.5 * item.quantity;
@@ -66,10 +62,10 @@ export async function POST(request: Request) {
 
       // Query rates for this item segment
       const rates = await MasterCourierService.calculateRates(
-        pickupAddress.pincode,
+        originPincode,
         deliveryPincode,
         weight,
-        'COD', // Currently platform is COD only
+        'COD',
         dbProduct.price * item.quantity
       );
 
@@ -103,6 +99,7 @@ export async function POST(request: Request) {
       shippingCharge: maxShippingCost,
       totalWeight,
       couriers,
+      warehouseVerified: allWarehousesVerified,
       // The carrier exposes no rate-quote API, so these are ShopTantra platform
       // estimates, not courier quotes. The client must label them as such.
       ratesAreEstimates: true,

@@ -255,6 +255,7 @@ const Orders = () => {
 ╔═══════════════════════════════════════════════════╗
 ║                   SHOPTANTRA                      ║
 ║          Multi-Vendor E-Commerce Platform         ║
+║             GSTIN: 24DTQPN7832B1ZI                ║
 ╚═══════════════════════════════════════════════════╝
 
 INVOICE DETAILS
@@ -406,12 +407,13 @@ Generated on: ${new Date().toLocaleString()}
     window.location.reload();
   };
 
-  const getCustomerInfo = (order: OrderWithItems) => {
+  const getCustomerInfo = (order: OrderWithItems): string => {
     if (order.shipping_address && typeof order.shipping_address === 'object') {
       const addr = order.shipping_address as Record<string, unknown>;
-      return addr.full_name || addr.name || 'Customer';
+      const candidate = addr.fullName || addr.full_name || addr.name;
+      if (typeof candidate === 'string' && candidate.trim()) return candidate;
     }
-    return 'Customer';
+    return (order as any).buyer_name || 'Customer';
   };
 
   const statusOptions: { value: Order['status']; label: string }[] = [
@@ -652,7 +654,7 @@ Generated on: ${new Date().toLocaleString()}
               <div className="col-span-2">
                 <p className="text-[10px] font-bold text-gray-400 uppercase">Full Delivery Address</p>
                 <p className="text-sm font-semibold text-gray-900">
-                  {(selectedOrder.shipping_address as any)?.address || 'N/A'}
+                  {(selectedOrder.shipping_address as any)?.address || (selectedOrder.shipping_address as any)?.addressLine1 || 'N/A'}
                 </p>
               </div>
               <div>

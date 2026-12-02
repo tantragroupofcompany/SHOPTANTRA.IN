@@ -32,88 +32,46 @@ const Orders = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState('');
 
-  // Sample data
-  const sampleOrders: Order[] = [
-    {
-      id: '1',
-      order_number: 'ORD-001001',
-      buyer_id: 'buyer1',
-      buyer_name: 'John Doe',
-      seller_id: 'seller1',
-      seller_name: 'Tech Store',
-      total_amount: 4599,
-      item_count: 3,
-      payment_status: 'paid',
-      order_status: 'delivered',
-      created_at: '2024-12-10',
-    },
-    {
-      id: '2',
-      order_number: 'ORD-001002',
-      buyer_id: 'buyer2',
-      buyer_name: 'Jane Smith',
-      seller_id: 'seller2',
-      seller_name: 'Fashion Hub',
-      total_amount: 2299,
-      item_count: 2,
-      payment_status: 'paid',
-      order_status: 'shipped',
-      created_at: '2024-12-11',
-    },
-    {
-      id: '3',
-      order_number: 'ORD-001003',
-      buyer_id: 'buyer3',
-      buyer_name: 'Robert Johnson',
-      seller_id: 'seller1',
-      seller_name: 'Tech Store',
-      total_amount: 5999,
-      item_count: 1,
-      payment_status: 'pending',
-      order_status: 'processing',
-      created_at: '2024-12-12',
-    },
-    {
-      id: '4',
-      order_number: 'ORD-001004',
-      buyer_id: 'buyer4',
-      buyer_name: 'Sarah Williams',
-      seller_id: 'seller3',
-      seller_name: 'Home Essentials',
-      total_amount: 1899,
-      item_count: 4,
-      payment_status: 'paid',
-      order_status: 'pending',
-      created_at: '2024-12-13',
-    },
-    {
-      id: '5',
-      order_number: 'ORD-001005',
-      buyer_id: 'buyer5',
-      buyer_name: 'Michael Brown',
-      seller_id: 'seller2',
-      seller_name: 'Fashion Hub',
-      total_amount: 3499,
-      item_count: 2,
-      payment_status: 'failed',
-      order_status: 'cancelled',
-      created_at: '2024-12-14',
-    },
-  ];
-
   useEffect(() => {
     const fetchOrders = async () => {
       try {
         setLoading(true);
-        // For now, use sample data
-        // In production, fetch from Supabase:
-        // const { data, error } = await supabase
-        //   .from('orders')
-        //   .select('*')
-        //   .order('created_at', { ascending: false });
-        setOrders(sampleOrders);
+        const { data, error } = await supabase
+          .from('orders')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (error) throw error;
+
+        const mapped: Order[] = (data || []).map((row: any) => ({
+          id: row.id,
+          order_number: row.order_number,
+          buyer_id: row.buyer_id,
+          buyer_name:
+            row.shipping_address?.fullName ||
+            row.shipping_address?.full_name ||
+            row.buyer_name ||
+            'Customer',
+          seller_id: row.seller_id,
+          seller_name: row.seller_name || 'Seller',
+          total_amount: Number(row.total_amount || 0),
+          item_count: Array.isArray(row.order_items) ? row.order_items.length : 0,
+          payment_status:
+            String(row.payment_status || '').toLowerCase() === 'paid' ||
+            String(row.payment_status || '').toLowerCase() === 'cod_collected'
+              ? 'paid'
+              : String(row.payment_status || '').toLowerCase() === 'failed'
+                ? 'failed'
+                : 'pending',
+          order_status: (String(row.status || 'pending').toLowerCase() as any),
+          created_at: row.created_at
+            ? new Date(row.created_at).toLocaleDateString('en-IN')
+            : '',
+        }));
+        setOrders(mapped);
       } catch (error) {
         console.error('Error fetching orders:', error);
+        setOrders([]);
       } finally {
         setLoading(false);
       }
@@ -146,10 +104,20 @@ const Orders = () => {
     if (!selectedOrder) return;
     setUpdatingStatus(newStatus);
     try {
+      const res = await fetch('/api/seller/orders', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: selectedOrder.id, status: newStatus }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Failed to update order status');
+      }
       setOrders(orders.map(o => o.id === selectedOrder.id ? { ...o, order_status: newStatus as any } : o));
       setSelectedOrder({ ...selectedOrder, order_status: newStatus as any });
     } catch (error) {
       console.error('Error updating order:', error);
+      alert(error instanceof Error ? error.message : 'Failed to update order status');
     } finally {
       setUpdatingStatus('');
     }
@@ -172,7 +140,7 @@ const Orders = () => {
     {
       key: 'total_amount',
       header: 'Amount',
-      render: (row: Order) => `$${row.total_amount.toLocaleString()}`,
+      render: (row: Order) => `₹${row.total_amount.toLocaleString('en-IN')}`,
     },
     {
       key: 'item_count',
@@ -315,7 +283,7 @@ const Orders = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <p className="text-sm text-gray-600">Total Amount</p>
-                  <p className="text-2xl font-bold text-gray-900">${selectedOrder.total_amount.toLocaleString()}</p>
+                  <p className="text-2xl font-bold text-gray-900">₹{selectedOrder.total_amount.toLocaleString('en-IN')}</p>
                 </div>
                 <div>
                   <p className="text-sm text-gray-600">Number of Items</p>

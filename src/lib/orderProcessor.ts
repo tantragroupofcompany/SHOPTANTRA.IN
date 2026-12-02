@@ -259,16 +259,30 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
         where: { id: buyerId },
         select: { id: true },
       });
-      const user = existingUser
-        ? await tx.user.findUniqueOrThrow({ where: { id: buyerId } })
-        : await tx.user.create({
+      let user;
+      if (existingUser) {
+        user = await tx.user.findUniqueOrThrow({ where: { id: buyerId } });
+      } else {
+        // Avoid unique email collisions when creating a placeholder guest buyer row
+        // (e.g. if an unregistered shopper enters an email belonging to an existing account).
+        const emailOwner = await tx.user.findUnique({
+          where: { email: buyerEmail },
+          select: { id: true },
+        });
+        const safeEmail = emailOwner
+          ? `guest+${Date.now()}_${Math.floor(Math.random() * 10000)}@shoptantra.in`
+          : buyerEmail;
+        user = await tx.user.create({
+          data: {
             id: buyerId,
-            email: buyerEmail,
+            email: safeEmail,
             password: lockedPassword,
             fullName: buyerName,
             phone: buyerPhone,
             role: 'BUYER',
-          });
+          },
+        });
+      }
 
       // 2. Ensure Seller profile exists.
       //    Pickup address verification is enforced by the Shipping Xpress integration
@@ -276,21 +290,24 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
       //    initial production launch where sellers may not yet have a verified address.
       //    Orders can proceed; shipping will be queued as PENDING_PROVIDER_CONFIRMATION
       //    until the seller verifies their address.
-      const seller = await tx.seller.findUnique({
-        where: { id: sellerId },
-        include: { pickupAddress: true }
-      });
-      if (!seller) {
-        throw new Error(`Seller profile with ID ${sellerId} not found.`);
-      }
-
-      // 3. SECURITY: recompute line totals from the live product catalogue.
-      //    NEVER trust frontend-supplied prices as the ledger truth.
       const productIds = items.map(i => i.productId).filter(Boolean);
       const dbProducts = productIds.length
         ? await tx.product.findMany({ where: { id: { in: productIds } } })
         : [];
       const productMap = new Map(dbProducts.map((p: any) => [p.id, p]));
+
+      const effectiveSellerId =
+        sellerId && sellerId !== 'seller_placeholder'
+          ? sellerId
+          : (dbProducts[0]?.sellerId || sellerId);
+
+      const seller = await tx.seller.findUnique({
+        where: { id: effectiveSellerId },
+        include: { pickupAddress: true }
+      });
+      if (!seller) {
+        throw new Error(`Seller profile with ID ${effectiveSellerId} not found.`);
+      }
 
       for (const item of items) {
         const dbProduct = productMap.get(item.productId);

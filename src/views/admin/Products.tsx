@@ -83,19 +83,19 @@ const Products = () => {
     if (searchTerm) {
       filtered = filtered.filter(
         (product) =>
-          product.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          product.seller_name.toLowerCase().includes(searchTerm.toLowerCase())
+          (product.title || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+          (product.seller_name || '').toLowerCase().includes(searchTerm.toLowerCase())
       );
     }
 
     if (approvalFilter === 'Pending Approval') {
-      filtered = filtered.filter((product) => product.approval_status === 'PENDING');
+      filtered = filtered.filter((product) => String(product.approval_status || '').toUpperCase() === 'PENDING');
     } else if (approvalFilter === 'All') {
       // No filter
     } else if (approvalFilter === 'Active') {
-      filtered = filtered.filter((product) => product.status === 'ACTIVE');
+      filtered = filtered.filter((product) => String(product.status || '').toUpperCase() === 'ACTIVE');
     } else if (approvalFilter === 'Rejected') {
-      filtered = filtered.filter((product) => product.approval_status === 'REJECTED');
+      filtered = filtered.filter((product) => String(product.approval_status || '').toUpperCase() === 'REJECTED');
     }
 
     setFilteredProducts(filtered);
@@ -200,16 +200,16 @@ const Products = () => {
     }
   };
 
-  const getApprovalStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved':
-        return 'bg-green-100 text-green-800';
-      case 'pending':
-        return 'bg-yellow-100 text-yellow-800';
-      case 'rejected':
-        return 'bg-red-100 text-red-800';
+  const getApprovalBadgeVariant = (status: string): 'success' | 'warning' | 'danger' | 'default' => {
+    switch (String(status || '').toUpperCase()) {
+      case 'APPROVED':
+        return 'success';
+      case 'PENDING':
+        return 'warning';
+      case 'REJECTED':
+        return 'danger';
       default:
-        return 'bg-gray-100 text-gray-800';
+        return 'default';
     }
   };
 
@@ -327,15 +327,16 @@ const Products = () => {
                     <span className="text-sm text-gray-600">{product.category}</span>
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <span className="font-semibold text-gray-900">${product.price.toFixed(2)}</span>
+                    <span className="font-semibold text-gray-900">₹{Number(product.price || 0).toLocaleString('en-IN')}</span>
                   </td>
                   <td className="px-6 py-4 text-center">
                     <span className="text-sm font-medium text-gray-900">{product.stock}</span>
                   </td>
                   <td className="px-6 py-4">
-                    <Badge className={getApprovalStatusColor(product.approval_status)}>
-                      {product.approval_status.charAt(0).toUpperCase() + product.approval_status.slice(1)}
-                    </Badge>
+                    <Badge
+                      label={String(product.approval_status || 'PENDING').toUpperCase()}
+                      variant={getApprovalBadgeVariant(product.approval_status)}
+                    />
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex justify-end gap-2">
@@ -348,7 +349,7 @@ const Products = () => {
                         }}
                         icon={<Eye className="w-4 h-4" />}
                       />
-                      {product.approval_status === 'pending' && (
+                      {String(product.approval_status || '').toUpperCase() === 'PENDING' && (
                         <>
                           <Button
                             variant="success"
@@ -357,7 +358,7 @@ const Products = () => {
                             icon={<CheckCircle className="w-4 h-4" />}
                           />
                           <Button
-                            variant="error"
+                            variant="danger"
                             size="sm"
                             onClick={() => handleRejectProduct(product.id)}
                             icon={<XCircle className="w-4 h-4" />}
@@ -365,7 +366,7 @@ const Products = () => {
                         </>
                       )}
                       <Button
-                        variant={product.is_featured ? 'warning' : 'ghost'}
+                        variant={product.is_featured ? 'primary' : 'ghost'}
                         size="sm"
                         onClick={() => handleToggleFeatured(product.id, product.is_featured)}
                         icon={<Star className="w-4 h-4" />}
@@ -409,7 +410,7 @@ const Products = () => {
             <div className="grid grid-cols-2 gap-4 border-t pt-4">
               <div>
                 <label className="text-sm font-medium text-gray-700">Price</label>
-                <p className="text-gray-900 mt-1 font-semibold">${selectedProduct.price.toFixed(2)}</p>
+                <p className="text-gray-900 mt-1 font-semibold">₹{Number(selectedProduct.price || 0).toLocaleString('en-IN')}</p>
               </div>
               <div>
                 <label className="text-sm font-medium text-gray-700">Stock</label>

@@ -56,7 +56,8 @@ const OrderHistory = () => {
 
   const downloadInvoice = (order: Order) => {
     const invoiceContent = `
-      SHOPTANTRA INVOICE
+      SHOPTANTRA TAX INVOICE
+      GSTIN: 24DTQPN7832B1ZI
       Order #${order.order_number}
 
       Order Date: ${new Date(order.created_at).toLocaleDateString()}

@@ -1,9 +1,21 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { Heart, Star, ShoppingCart, Share2, Shield, Truck, RotateCcw, AlertTriangle, Check, ArrowRight, Send, Plus, Minus } from 'lucide-react';
+import { Heart, Star, ShoppingCart, Share2, Shield, Truck, RotateCcw, AlertTriangle, Check, ArrowRight } from 'lucide-react';
 import { Product } from '../types';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../lib/supabase';
+
+const ratingStars = (rating: number) => (
+  <div className="flex items-center gap-0.5 text-brand-gold">
+    {[...Array(5)].map((_, i) => (
+      <Star
+        key={i}
+        size={14}
+        className={i < Math.floor(rating) ? 'fill-brand-gold text-brand-gold' : 'text-gray-300 dark:text-gray-600'}
+      />
+    ))}
+  </div>
+);
 
 export default function ProductDetail() {
   const { id } = useParams<{ id: string }>();
@@ -192,7 +204,7 @@ export default function ProductDetail() {
             reviews: []
           };
           setProduct(dbProduct);
-          await fetchReviews();
+          await fetchReviews(dbProduct.id);
         } else {
           setProduct(null);
         }
@@ -212,26 +224,31 @@ export default function ProductDetail() {
     }
   }, [id]);
 
-  const fetchReviews = async () => {
-    if (!product) return;
+  const fetchReviews = async (productId?: string) => {
+    const targetId = productId || product?.id;
+    if (!targetId) return;
     setReviewsLoading(true);
     try {
-      const res = await fetch(`/api/buyer/reviews?productId=${product.id}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.data)) {
-          setReviews(
-            data.data
-              .filter((r: any) => r.status === 'approved')
-              .map((r: any) => ({
-                id: r.id,
-                userName: r.user?.fullName || 'Customer',
-                rating: r.rating,
-                comment: r.comment,
-                date: r.createdAt ? new Date(r.createdAt).toLocaleDateString('en-IN') : '',
-              }))
-          );
-        }
+      const { data, error } = await supabase
+        .from('reviews')
+        .select('*')
+        .eq('product_id', targetId)
+        .eq('status', 'approved')
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        setReviews(
+          data.map((r: any) => ({
+            id: r.id,
+            userName:
+              [r.users?.first_name, r.users?.last_name].filter(Boolean).join(' ').trim() ||
+              'Customer',
+            rating: Number(r.rating || 5),
+            comment: r.comment || '',
+            date: r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '',
+            status: r.status || 'approved',
+          }))
+        );
       }
     } catch (err) {
       console.error('Error fetching reviews:', err);
@@ -581,7 +598,9 @@ export default function ProductDetail() {
             Customer Reviews
           </h3>
           <div className="space-y-4">
-            {reviews.length === 0 ? (
+            {reviewsLoading ? (
+              <p className="text-gray-400 text-center py-8 text-sm">Loading reviews...</p>
+            ) : reviews.length === 0 ? (
               <p className="text-gray-500 text-center py-8">
                 No reviews yet. Be the first to review this product!
               </p>
@@ -658,7 +677,7 @@ export default function ProductDetail() {
                 </form>
               </div>
             ) : null}
-            {!showReviewForm && product?.reviewsCount === 0 && (
+            {!showReviewForm && (
               <button
                 onClick={() => setShowReviewForm(true)}
                 className="text-xs text-brand-orange hover:underline"

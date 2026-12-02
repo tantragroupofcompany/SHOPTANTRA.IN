@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
   CreditCard,
   Building,
@@ -7,12 +7,31 @@ import {
   Truck,
   Download,
   AlertCircle,
-  ArrowLeft,
-  ChevronRight,
   ShieldCheck
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+
+function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if ((window as any).Razorpay) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean((window as any).Razorpay)), { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      setTimeout(() => resolve(Boolean((window as any).Razorpay)), 3000);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(Boolean((window as any).Razorpay));
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 /**
  * Graceful fallback image used when a product (or legacy cart item) has no
@@ -57,19 +76,47 @@ function primaryImageOf(product: ProductImageSource | null | undefined): string 
 }
 
 export default function Checkout() {
-  const navigate = useNavigate();
   const { user, profile } = useAuth();
-  const { cart, couponCode, couponDiscount, clearCart, addNotification } = useApp();
+  const { cart, couponDiscount, clearCart, addNotification } = useApp();
 
   // Address State
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(profile?.phone ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [deliveryState, setDeliveryState] = useState('');
   const [pincode, setPincode] = useState('');
   const [gstin, setGstin] = useState(''); // Optional B2B GSTIN
+
+  useEffect(() => {
+    if (profile?.full_name && !fullName) setFullName(profile.full_name);
+    if (profile?.phone && !phone) setPhone(profile.phone);
+    if (user?.email && !email) setEmail(user.email);
+  }, [profile?.full_name, profile?.phone, user?.email]);
+
+  // Snapshot of the completed order so clearCart() never zeroes out the Tax Invoice.
+  const [completedInvoice, setCompletedInvoice] = useState<{
+    items: Array<{ id: string; title: string; quantity: number; price: number }>;
+    subtotal: number;
+    discountAmount: number;
+    couponDiscount: number;
+    cgst: number;
+    sgst: number;
+    shippingCharges: number;
+    grandTotal: number;
+    paymentMethod: 'razorpay' | 'cod';
+    paymentStatus: string;
+    billing: {
+      fullName: string;
+      address: string;
+      city: string;
+      deliveryState: string;
+      pincode: string;
+      phone: string;
+      gstin: string;
+    };
+  } | null>(null);
 
   // Payment & Shipping State.
   //
@@ -151,10 +198,58 @@ export default function Checkout() {
     }
   }, [pincode, cart, subtotal]);
 
+  const buildShippingAddress = () => ({
+    fullName: fullName.trim(),
+    full_name: fullName.trim(),
+    name: fullName.trim(),
+    phone: phone.trim(),
+    email: email.trim() || user?.email || '',
+    address: address.trim(),
+    addressLine1: address.trim(),
+    city: city.trim(),
+    state: deliveryState.trim(),
+    pincode: pincode.trim(),
+    ...(gstin.trim() ? { gstin: gstin.trim().toUpperCase() } : {}),
+  });
+
+  const snapshotInvoice = (method: 'razorpay' | 'cod', paymentStatus: string, overrideTotal?: number) => ({
+    items: cart.map((item) => ({
+      id: item.product.id,
+      title: item.product.title,
+      quantity: item.quantity,
+      price: item.product.price,
+    })),
+    subtotal,
+    discountAmount,
+    couponDiscount,
+    cgst,
+    sgst,
+    shippingCharges,
+    grandTotal: overrideTotal ?? grandTotal,
+    paymentMethod: method,
+    paymentStatus,
+    billing: {
+      fullName: fullName.trim(),
+      address: address.trim(),
+      city: city.trim(),
+      deliveryState: deliveryState.trim(),
+      pincode: pincode.trim(),
+      phone: phone.trim(),
+      gstin: gstin.trim().toUpperCase(),
+    },
+  });
+
   const initiateRazorpayPayment = async () => {
     try {
       setIsProcessing(true);
       setCheckoutError('');
+
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded || !(window as any).Razorpay) {
+        throw new Error('Razorpay Checkout SDK could not be loaded.');
+      }
+
+      const shippingPayload = buildShippingAddress();
 
       // 1. Create order on backend (server computes the amount from the catalogue)
       const res = await fetch('/api/checkout/razorpay', {
@@ -164,9 +259,9 @@ export default function Checkout() {
           currency: 'INR',
           orderData: {
             buyerId: profile?.id || user?.id || 'guest_buyer',
-            buyerName: fullName,
-            buyerEmail: email,
-            buyerPhone: phone,
+            buyerName: fullName.trim(),
+            buyerEmail: email.trim() || user?.email || 'customer@shoptantra.in',
+            buyerPhone: phone.trim(),
             sellerId: cart[0]?.product?.sellerId || 'seller_placeholder',
             subtotal,
             shippingAmount: shippingCharges,
@@ -179,7 +274,7 @@ export default function Checkout() {
               quantity: item.quantity,
               category: item.product.category || 'General',
             })),
-            shippingAddress: { address, city, state: deliveryState, pincode },
+            shippingAddress: shippingPayload,
           },
         }),
       });
@@ -188,12 +283,16 @@ export default function Checkout() {
       if (!res.ok || orderDataResponse.error) {
         throw new Error(orderDataResponse.error || 'Failed to create payment order');
       }
+      const razorpayKeyId = orderDataResponse.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+      if (!razorpayKeyId) {
+        throw new Error('Razorpay key is not configured on this deployment.');
+      }
       // Use the server-computed total for payment + verification (never the client total).
       const serverTotalAmount = Number(orderDataResponse.totalAmount) || grandTotal;
 
       // 2. Setup Razorpay options
       const options = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_test_YourRazorpayKeyIdHere', // Loaded from env
+        key: razorpayKeyId,
         amount: orderDataResponse.amount,
         currency: orderDataResponse.currency,
         name: 'SHOPTANTRA',
@@ -213,6 +312,9 @@ export default function Checkout() {
                 razorpay_signature: response.razorpay_signature,
                 orderData: {
                   buyerId: profile?.id || user?.id || 'guest_buyer',
+                  buyerName: fullName.trim(),
+                  buyerEmail: email.trim() || user?.email || 'customer@shoptantra.in',
+                  buyerPhone: phone.trim(),
                   sellerId: cart[0]?.product?.sellerId || 'seller_placeholder',
                   subtotal,
                   shippingAmount: shippingCharges,
@@ -226,7 +328,7 @@ export default function Checkout() {
                     quantity: item.quantity,
                     category: item.product.category || 'General',
                   })),
-                  shippingAddress: { address, city, state: deliveryState, pincode },
+                  shippingAddress: shippingPayload,
                 },
               }),
             });
@@ -235,8 +337,18 @@ export default function Checkout() {
             setIsProcessing(false);
 
             if (verifyRes.ok && verifyResult.success) {
+              const orderInfo = verifyResult.data?.order || verifyResult.order || {};
+              const shipment = verifyResult.data?.shipment || verifyResult.shipment || null;
+              const orderNum = orderInfo.orderNumber || orderInfo.id || '';
+
+              setCompletedInvoice(snapshotInvoice('razorpay', 'PAID', serverTotalAmount));
+              setShipmentInfo({
+                awbNumber: shipment?.awbNumber || null,
+                carrierName: shipment?.courierPartnerName || 'Shipping Xpress',
+                status: shipment?.status || null,
+              });
               setTxnDetails({
-                orderId: verifyResult.data.order.orderNumber,
+                orderId: orderNum,
                 paymentId: response.razorpay_payment_id,
                 date: new Date().toLocaleDateString('en-IN', {
                   year: 'numeric',
@@ -245,12 +357,12 @@ export default function Checkout() {
                   hour: '2-digit',
                   minute: '2-digit',
                 }),
-                invoiceId: `INV-${verifyResult.data.order.orderNumber}`,
+                invoiceId: `INV-${orderNum}`,
               });
               setOrderComplete(true);
               addNotification(
                 'Order Placed Successfully!',
-                `Your order ${verifyResult.data.order.orderNumber} has been logged in PostgreSQL database.`,
+                `Your order ${orderNum} has been confirmed.`,
                 'order'
               );
               clearCart();
@@ -263,10 +375,15 @@ export default function Checkout() {
             setCheckoutError('Payment verification failed. Please contact support.');
           }
         },
+        modal: {
+          ondismiss: function () {
+            setIsProcessing(false);
+          },
+        },
         prefill: {
-          name: fullName,
-          email: email,
-          contact: phone,
+          name: fullName.trim(),
+          email: email.trim(),
+          contact: phone.trim(),
         },
         theme: {
           color: '#0f172a',
@@ -276,7 +393,7 @@ export default function Checkout() {
       const rzp1 = new (window as any).Razorpay(options);
       rzp1.on('payment.failed', function (response: any) {
         setIsProcessing(false);
-        setCheckoutError(`Payment Failed: ${response.error.description}`);
+        setCheckoutError(`Payment Failed: ${response?.error?.description || 'Transaction declined'}`);
       });
       rzp1.open();
     } catch (err: any) {
@@ -287,9 +404,10 @@ export default function Checkout() {
       // payment. If the live gateway cannot be opened, tell the buyer plainly
       // and let them choose COD or contact support. Never fake a payment.
       setCheckoutError(
-        'Could not open the live payment gateway, so no payment was taken and no order was created. ' +
-          'Please check your connection and try again, or choose Cash on Delivery. ' +
-          'If this keeps happening, contact support — do not pay by any other means.'
+        err?.message ||
+          'Could not open the live payment gateway, so no payment was taken and no order was created. ' +
+            'Please check your connection and try again, or choose Cash on Delivery. ' +
+            'If this keeps happening, contact support — do not pay by any other means.'
       );
     }
   };
@@ -304,6 +422,8 @@ export default function Checkout() {
       setIsProcessing(true);
       setCheckoutError('');
 
+      const shippingPayload = buildShippingAddress();
+
       const verifyRes = await fetch('/api/checkout/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -314,6 +434,9 @@ export default function Checkout() {
           method: 'COD',
           orderData: {
             buyerId: profile?.id || user?.id || 'guest_buyer',
+            buyerName: fullName.trim(),
+            buyerEmail: email.trim() || user?.email || 'customer@shoptantra.in',
+            buyerPhone: phone.trim(),
             sellerId: cart[0]?.product?.sellerId || 'seller_placeholder',
             subtotal,
             shippingAmount: shippingCharges,
@@ -327,12 +450,7 @@ export default function Checkout() {
               quantity: item.quantity,
               category: item.product.category,
             })),
-            shippingAddress: {
-              addressLine1: address,
-              city,
-              state: deliveryState,
-              pincode,
-            },
+            shippingAddress: shippingPayload,
           },
         }),
       });
@@ -350,7 +468,7 @@ export default function Checkout() {
         // number that existed nowhere in the database.
         const orderId = orderInfo.orderNumber || orderInfo.id || '';
         const paymentRef = paymentInfo.transactionReference || paymentInfo.id || '';
-        const invoiceRef = orderInfo.invoiceId || verifyResult.data?.invoiceId || '';
+        const invoiceRef = orderInfo.invoiceId || verifyResult.data?.invoiceId || (orderId ? `INV-${orderId}` : '');
 
         if (!orderId) {
           setIsProcessing(false);
@@ -362,6 +480,7 @@ export default function Checkout() {
           return;
         }
 
+        setCompletedInvoice(snapshotInvoice('cod', 'COD_PENDING (Pay on Delivery)'));
         setTxnDetails({
           orderId,
           paymentId: paymentRef || 'Not applicable (Cash on Delivery)',
@@ -429,6 +548,7 @@ export default function Checkout() {
   };
 
   if (orderComplete) {
+    const inv = completedInvoice || snapshotInvoice(paymentMethod, paymentMethod === 'razorpay' ? 'PAID' : 'COD_PENDING (Pay on Delivery)');
     return (
       <div className="max-w-4xl mx-auto px-4 py-12 transition-colors duration-300">
         
@@ -463,16 +583,16 @@ export default function Checkout() {
               <h4 className="font-bold text-gray-500 uppercase tracking-wide mb-1">Merchant Details</h4>
               <p className="font-bold text-gray-800">SHOPTANTRA E-COMMERCE PVT LTD</p>
               <p>147, NAVA PARA BAPASITARAM MADHULI NEAR, BODIYA -382245</p>
-              <p>GSTIN: 09AAACT2026R1ZX</p>
+              <p className="font-semibold">GSTIN: 24DTQPN7832B1ZI</p>
               <p>Email: billing@shoptantra.in</p>
             </div>
             <div>
               <h4 className="font-bold text-gray-500 uppercase tracking-wide mb-1">Billing Details</h4>
-              <p className="font-bold text-gray-800">{fullName}</p>
-              <p>{address}</p>
-              <p>{city}, {deliveryState} – {pincode}</p>
-              <p>Phone: {phone}</p>
-              {gstin && <p className="font-bold text-brand-orange">Buyer GSTIN: {gstin.toUpperCase()}</p>}
+              <p className="font-bold text-gray-800">{inv.billing.fullName}</p>
+              <p>{inv.billing.address}</p>
+              <p>{inv.billing.city}, {inv.billing.deliveryState} – {inv.billing.pincode}</p>
+              <p>Phone: {inv.billing.phone}</p>
+              {inv.billing.gstin && <p className="font-bold text-brand-orange">Buyer GSTIN: {inv.billing.gstin}</p>}
             </div>
           </div>
 
@@ -495,7 +615,7 @@ export default function Checkout() {
             </div>
             <div className="text-right">
               <span className="font-bold text-gray-600 uppercase block mb-0.5">Payment Method</span>
-              <span className="text-gray-800 font-bold uppercase">{paymentMethod}</span>
+              <span className="text-gray-800 font-bold uppercase">{inv.paymentMethod}</span>
             </div>
           </div>
 
@@ -512,15 +632,16 @@ export default function Checkout() {
                 </tr>
               </thead>
               <tbody>
-                <tr className="border-b border-gray-100">
-                  <td className="px-3 py-2.5">
-                    <span className="font-semibold block text-gray-800">Tantra E-Commerce Package</span>
-                    <span className="text-[10px] text-gray-400">Merchant Consolidated Delivery</span>
-                  </td>
-                  <td className="px-3 py-2.5 text-center font-semibold">1 Package</td>
-                  <td className="px-3 py-2.5 text-right font-semibold">₹{subtotal}</td>
-                  <td className="px-3 py-2.5 text-right font-semibold">₹{subtotal}</td>
-                </tr>
+                {inv.items.map((item) => (
+                  <tr key={item.id} className="border-b border-gray-100">
+                    <td className="px-3 py-2.5">
+                      <span className="font-semibold block text-gray-800">{item.title}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-center font-semibold">{item.quantity}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold">₹{item.price.toLocaleString('en-IN')}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold">₹{(item.price * item.quantity).toLocaleString('en-IN')}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -531,34 +652,34 @@ export default function Checkout() {
               <p className="font-bold text-gray-500 uppercase mb-1">Transaction Data</p>
               <p>Order ID: {txnDetails.orderId}</p>
               <p>Payment ID: {txnDetails.paymentId}</p>
-              <p>Status: <span className="text-green-600 font-bold">PAID</span></p>
+              <p>Status: <span className="text-green-600 font-bold">{inv.paymentStatus}</span></p>
             </div>
             <div className="space-y-1.5 text-right max-w-xs ml-auto">
               <div className="flex justify-between">
                 <span>Subtotal:</span>
-                <span className="font-semibold">₹{subtotal}</span>
+                <span className="font-semibold">₹{inv.subtotal.toLocaleString('en-IN')}</span>
               </div>
-              {couponDiscount > 0 && (
+              {inv.couponDiscount > 0 && (
                 <div className="flex justify-between text-green-600 font-bold">
-                  <span>Promo Coupon Discount ({couponDiscount}%):</span>
-                  <span>-₹{discountAmount}</span>
+                  <span>Promo Coupon Discount ({inv.couponDiscount}%):</span>
+                  <span>-₹{inv.discountAmount.toLocaleString('en-IN')}</span>
                 </div>
               )}
               <div className="flex justify-between">
                 <span>CGST (9%):</span>
-                <span>₹{cgst}</span>
+                <span>₹{inv.cgst.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between">
                 <span>SGST (9%):</span>
-                <span>₹{sgst}</span>
+                <span>₹{inv.sgst.toLocaleString('en-IN')}</span>
               </div>
               <div className="flex justify-between">
                 <span>Shipping Charges:</span>
-                <span>{shippingCharges === 0 ? 'FREE' : `₹${shippingCharges}`}</span>
+                <span>{inv.shippingCharges === 0 ? 'FREE' : `₹${inv.shippingCharges.toLocaleString('en-IN')}`}</span>
               </div>
               <div className="flex justify-between border-t border-gray-200 pt-2 text-sm font-extrabold text-brand-navy">
-                <span>Grand Total Paid:</span>
-                <span>₹{grandTotal}</span>
+                <span>{inv.paymentMethod === 'razorpay' ? 'Grand Total Paid:' : 'Grand Total Payable:'}</span>
+                <span>₹{inv.grandTotal.toLocaleString('en-IN')}</span>
               </div>
             </div>
           </div>
@@ -815,21 +936,30 @@ export default function Checkout() {
               </div>
 
               <div className="border-t border-gray-100 dark:border-brand-navy-light/10 pt-3 flex justify-between items-center text-sm font-extrabold text-gray-900 dark:text-white">
-                <span>Grand Total COD Amount</span>
+                <span>{paymentMethod === 'razorpay' ? 'Grand Total' : 'Grand Total COD Amount'}</span>
                 <span className="text-base text-brand-navy dark:text-brand-orange">
                   ₹{grandTotal.toLocaleString('en-IN')}
                 </span>
               </div>
-              <p className="text-[10px] text-amber-600 font-bold bg-amber-50 dark:bg-amber-950/20 p-2 rounded-lg leading-tight">
-                ⚠️ Cash On Delivery (COD) Only. You will pay the entire COD amount of ₹{grandTotal.toLocaleString('en-IN')} to the delivery assistant when your package arrives.
-              </p>
+              {paymentMethod === 'cod' ? (
+                <p className="text-[10px] text-amber-600 font-bold bg-amber-50 dark:bg-amber-950/20 p-2 rounded-lg leading-tight">
+                  ⚠️ Cash On Delivery (COD). You will pay the entire COD amount of ₹{grandTotal.toLocaleString('en-IN')} to the delivery assistant when your package arrives.
+                </p>
+              ) : (
+                <p className="text-[10px] text-emerald-700 font-bold bg-emerald-50 dark:bg-emerald-950/20 p-2 rounded-lg leading-tight">
+                  🔒 Pay securely online via Razorpay (UPI, Cards, NetBanking, Wallets). Instant order confirmation.
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
-              className="w-full bg-brand-orange hover:bg-brand-orange-hover text-white font-bold py-3 rounded-xl flex items-center justify-center gap-1.5 shadow transition-colors text-sm"
+              disabled={isProcessing}
+              className="w-full bg-brand-orange hover:bg-brand-orange-hover disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-1.5 shadow transition-colors text-sm"
             >
-              Place COD Order
+              {paymentMethod === 'razorpay'
+                ? `Pay ₹${grandTotal.toLocaleString('en-IN')} with Razorpay`
+                : 'Place COD Order'}
             </button>
 
             <div className="flex justify-center items-center gap-1.5 text-[10px] text-gray-400 text-center">

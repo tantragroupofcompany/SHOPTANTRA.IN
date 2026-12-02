@@ -204,7 +204,7 @@ export default function Tracking() {
                 </div>
                 <div>
                   <span className="text-gray-400 block font-bold mb-0.5">TRACKING LINK</span>
-                  {shipment.awbNumber ? (
+                  {shipment.awbNumber && shipment.trackingLink ? (
                     <a href={shipment.trackingLink} target="_blank" rel="noopener noreferrer" className="text-orange-600 hover:text-orange-700 font-bold underline">
                       Track on Website
                     </a>
@@ -291,7 +291,7 @@ export default function Tracking() {
                 </div>
                 <div>
                   <span className="text-gray-400 block font-bold mb-0.5">TRACKING LINK</span>
-                  {result.data.awbNumber ? (
+                  {result.data.awbNumber && result.data.trackingLink ? (
                     <a href={result.data.trackingLink} target="_blank" rel="noopener noreferrer" className="text-orange-600 hover:text-orange-700 font-bold underline">
                       Track on Website
                     </a>

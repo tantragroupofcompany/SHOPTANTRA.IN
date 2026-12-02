@@ -3,23 +3,32 @@ import Razorpay from 'razorpay';
 import { prisma } from '../../../../lib/prisma';
 import { resolveBuyerId } from '../../../../lib/buyerAuth';
 
-// Initialize Razorpay SDK
-const keyId = process.env.RAZORPAY_KEY_ID;
-const keySecret = process.env.RAZORPAY_KEY_SECRET;
-
-if (!keyId || !keySecret) {
-  throw new Error('Razorpay credentials are not configured');
-}
-
-const razorpay = new Razorpay({
-  key_id: keyId,
-  key_secret: keySecret,
-});
-
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+function createRazorpayClient() {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) {
+    return null;
+  }
+  return {
+    keyId,
+    client: new Razorpay({
+      key_id: keyId,
+      key_secret: keySecret,
+    }),
+  };
+}
 
 export async function POST(request: Request) {
   try {
+    const rzpConfig = createRazorpayClient();
+    if (!rzpConfig) {
+      return NextResponse.json(
+        { error: 'Razorpay payment gateway is not configured on this server.' },
+        { status: 503 }
+      );
+    }
     // A malformed body is a client error, not a server fault. `request.json()`
     // rejects on invalid JSON and that rejection used to reach the catch below,
     // which answered 500 and echoed the raw V8 parser text
@@ -133,25 +142,32 @@ export async function POST(request: Request) {
     }
 
     const receipt = `rcpt_${Date.now()}`;
+    const resolvedSellerId =
+      orderData.sellerId && orderData.sellerId !== 'seller_placeholder'
+        ? String(orderData.sellerId)
+        : String(dbProducts[0]?.sellerId || '');
 
-    // Razorpay accepts amounts in paise (multiply by 100)
+    // Razorpay accepts amounts in paise (multiply by 100).
+    // Keep each note value strictly under Razorpay's 256-char limit so
+    // orders.create() never fails on large carts/addresses.
     const options = {
       amount: Math.round(totalAmount * 100),
       currency,
       receipt,
       notes: {
-        orderData: JSON.stringify({
-          ...orderData,
-          subtotal: computedSubtotal,
-          totalAmount,
-        }),
+        buyerId: String(buyerId).slice(0, 200),
+        sellerId: resolvedSellerId.slice(0, 200),
+        subtotal: String(computedSubtotal),
+        totalAmount: String(totalAmount),
+        itemCount: String(orderData.items.length),
       },
     };
 
-    const order = await razorpay.orders.create(options);
+    const order = await rzpConfig.client.orders.create(options);
 
     return NextResponse.json({
       success: true,
+      keyId: rzpConfig.keyId,
       id: order.id,
       amount: order.amount,
       currency: order.currency,

@@ -115,9 +115,9 @@ export async function GET(request: Request) {
           <div style="border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 10px;">
             <span style="font-size: 10px; color: #666; font-weight: bold; display: block; margin-bottom: 3px;">SHIPPING ADDRESS (DELIVERY TO)</span>
             <div style="font-size: 13px; line-height: 1.4;">
-              <strong style="font-size: 14px; display: block;">${shippingAddress.full_name || shippingAddress.name || 'Recipient'}</strong>
-              <div>${shippingAddress.address}</div>
-              <div>${shippingAddress.city}, ${shippingAddress.state} - <strong>${shippingAddress.pincode}</strong></div>
+              <strong style="font-size: 14px; display: block;">${shippingAddress.fullName || shippingAddress.full_name || shippingAddress.name || 'Recipient'}</strong>
+              <div>${shippingAddress.addressLine1 || shippingAddress.address || ''}</div>
+              <div>${shippingAddress.city || ''}, ${shippingAddress.state || ''} - <strong>${shippingAddress.pincode || ''}</strong></div>
               <div><strong>Mobile:</strong> ${shippingAddress.phone || 'N/A'}</div>
             </div>
           </div>

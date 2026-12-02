@@ -73,6 +73,7 @@ const Invoices = () => {
 ╔═══════════════════════════════════════════════════╗
 ║                   SHOPTANTRA                      ║
 ║          Multi-Vendor E-Commerce Platform         ║
+║             GSTIN: 24DTQPN7832B1ZI                ║
 ╚═══════════════════════════════════════════════════╝
 
 INVOICE DETAILS
@@ -87,7 +88,7 @@ CUSTOMER INFORMATION
 ═══════════════════════════════════════════════════
 
 Name:              ${profile?.full_name || 'N/A'}
-Email:             ${profile?.user_id || 'N/A'}
+Email:             ${user?.email || 'N/A'}
 
 ITEMS (${itemCount} item${itemCount !== 1 ? 's' : ''})
 ═══════════════════════════════════════════════════
@@ -224,6 +225,7 @@ Generated on: ${new Date().toLocaleString()}
               <div className="text-center mb-8">
                 <h2 className="text-2xl font-bold text-[#1B3A6B]">SHOPTANTRA</h2>
                 <p className="text-gray-600 text-xs">Multi-Vendor E-Commerce Platform</p>
+                <p className="text-gray-700 text-xs font-semibold mt-1">GSTIN: 24DTQPN7832B1ZI</p>
               </div>
 
               <div className="grid grid-cols-2 gap-8 mb-8">

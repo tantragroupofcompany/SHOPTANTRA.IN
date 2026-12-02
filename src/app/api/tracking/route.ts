@@ -52,7 +52,7 @@ export async function GET(request: Request) {
             status: shipment.status,
             // Honest: the carrier is only known once a shipment record exists.
             courierName: shipment.courierPartner?.name || 'Carrier not assigned',
-            trackingLink: shipment.trackingLink || `https://www.indiapost.gov.in/_layouts/15/dop.indiapost.tracking/tracksp.aspx?txtTrckNo=${shipment.trackingNumber}`,
+            trackingLink: shipment.trackingLink || null,
             codAmount: shipment.codAmount,
             weight: shipment.weight,
             orderNumber: shipment.order?.orderNumber,
@@ -85,8 +85,18 @@ export async function GET(request: Request) {
       });
 
       if (dbOrder) {
-        const address = typeof dbOrder.shippingAddress === 'string' ? JSON.parse(dbOrder.shippingAddress) : dbOrder.shippingAddress;
-        const addrPhone = (address?.phone || '').replace(/\D/g, '');
+        let address: any = {};
+        try {
+          address = typeof dbOrder.shippingAddress === 'string' ? JSON.parse(dbOrder.shippingAddress) : (dbOrder.shippingAddress || {});
+        } catch {
+          address = {};
+        }
+        let rawPhone = address?.phone || '';
+        if (!rawPhone && dbOrder.buyerId) {
+          const buyerRow = await prisma.user.findUnique({ where: { id: dbOrder.buyerId } });
+          rawPhone = buyerRow?.phone || '';
+        }
+        const addrPhone = String(rawPhone).replace(/\D/g, '');
         const searchPhone = phone.replace(/\D/g, '');
 
         // Guard against degenerate matches. The previous check was
@@ -114,7 +124,7 @@ export async function GET(request: Request) {
               awbNumber: ship.awbNumber,
               trackingNumber: ship.trackingNumber,
               courierName: ship.courierPartner?.name || 'Carrier not assigned',
-              trackingLink: ship.trackingLink || `https://www.indiapost.gov.in/_layouts/15/dop.indiapost.tracking/tracksp.aspx?txtTrckNo=${ship.trackingNumber}`,
+              trackingLink: ship.trackingLink || null,
               dispatchDate: ship.dispatchDate,
               // NOTE: `estimatedDelivery` is deliberately NOT read here. It is
               // not a column on Shipment (verified against prisma/schema.prisma),
