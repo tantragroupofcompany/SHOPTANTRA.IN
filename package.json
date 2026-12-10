@@ -30,6 +30,7 @@
     "@prisma/client": "^6.19.3",
     "@supabase/supabase-js": "^2.57.4",
     "bcryptjs": "^3.0.3",
+    "hls.js": "1.6.13",
     "jose": "^6.2.3",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.468.0",

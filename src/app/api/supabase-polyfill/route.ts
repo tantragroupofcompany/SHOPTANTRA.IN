@@ -512,10 +512,12 @@ export async function POST(request: Request) {
       }
 
       // Handle relations and joins requested by select query string
-      if (table === 'sellers') {
+      if (table === 'products') {
+        options.include = {seller:{select:{storeName:true}},reviews:{where:{status:{equals:'approved',mode:'insensitive'}},select:{rating:true}}};
+      } else if (table === 'sellers') {
         if (auth.isStaff) options.include = { pickupAddress: true };
         else options.select = {id:true, storeName:true, storeDescription:true, logoUrl:true, bannerUrl:true,
-          businessType:true, city:true, state:true, status:true, createdAt:true, updatedAt:true};
+          pickupAddress:{select:{city:true,state:true}}, businessType:true, city:true, state:true, status:true, createdAt:true, updatedAt:true};
       } else if (table === 'reviews') {
         options.include = { product: true, user: true };
       } else if (table === 'subscriptions') {
@@ -622,6 +624,11 @@ export async function POST(request: Request) {
             category: row.category,
             short_description: row.shortDescription,
             description: row.description,
+            store_name: row.seller?.storeName || '',
+            reviews_count: row.reviews?.length || 0,
+            rating: row.reviews?.length ? row.reviews.reduce((n:number, r:{rating:number}) => n+r.rating,0)/row.reviews.length : null,
+            video_url: row.videoUrl,
+            variants: row.variants,
             sku: row.sku,
             barcode: row.barcode,
             status: row.status,

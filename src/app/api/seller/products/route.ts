@@ -1,3 +1,4 @@
+import { sellerVideoUrl } from '../../../../lib/productVideo';
 import { productImages as readProductImages } from '../../../../lib/productImages';
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../../lib/prisma';
@@ -114,6 +115,7 @@ export async function GET(request: Request) {
         description: product.description,
         sku: product.sku,
         barcode: product.barcode,
+        video_url: product.videoUrl,
         status: product.status,
         tags: product.tags,
         weight: product.weight,
@@ -211,6 +213,8 @@ export async function POST(request: Request) {
     const { status: initialStatus, approvalStatus, autoPublished } =
       resolvePublicationState(sellerEligible);
 
+    const videoUrl = sellerVideoUrl(body.videoUrl, sellerId, process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '');
+    if (body.videoUrl && !videoUrl) return NextResponse.json({error:'Use an MP4 or HLS URL in your own product-videos storage folder.'},{status:400});
     const imagesJson = normalizeImages(images);
     const variantsJson = typeof variants === 'string' ? variants : JSON.stringify(variants || []);
 
@@ -247,6 +251,7 @@ export async function POST(request: Request) {
         status: initialStatus,
         approvalStatus,
         images: imagesJson,
+        videoUrl,
         variants: variantsJson,
         tags: tags || null,
         weight: weight ? parseFloat(weight) : null,
@@ -340,6 +345,11 @@ export async function PUT(request: Request) {
     }
 
     const updatePayload: any = {};
+    if (body.videoUrl !== undefined) {
+      const videoUrl = sellerVideoUrl(body.videoUrl, existing.sellerId, process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '');
+      if (body.videoUrl && !videoUrl) return NextResponse.json({error:'Use an MP4 or HLS URL in your own product-videos storage folder.'},{status:400});
+      updatePayload.videoUrl = videoUrl;
+    }
     if (title !== undefined) updatePayload.title = title;
     if (price !== undefined) updatePayload.price = parseFloat(price);
     if (comparePrice !== undefined) updatePayload.comparePrice = comparePrice ? parseFloat(comparePrice) : null;

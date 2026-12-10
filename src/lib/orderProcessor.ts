@@ -121,7 +121,7 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * subsequent `commission.create` fail with 25P02. Selecting only the column we
  * actually need makes the lookup robust even if sibling columns drift.
  */
-async function resolveFallbackCommissionRate(client: any, category: string): Promise<number | null> {
+export async function resolveFallbackCommissionRate(client: any, category: string): Promise<number | null> {
   try {
     const categoryRule = await client.commissionRule.findFirst({
       where: { scope: 'CATEGORY', category, isActive: true },

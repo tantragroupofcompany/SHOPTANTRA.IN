@@ -130,7 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const fetchProfile = async (userId: string) => {
     try {
-      const res = await fetch(`/api/seller/profile?userId=${userId}`);
+      const res = await fetch(`/api/seller/profile?userId=${encodeURIComponent(userId)}`,{signal:AbortSignal.timeout(6000)});
       if (res.ok) {
         const resData = await res.json();
         if (resData.success && resData.data) {

@@ -1,3 +1,4 @@
+import { allocateProportionally } from '../razorpay';
 /**
  * SHOP TANTRA — Shipment orchestration service (Phases 2, 4, 6, 7, 9, 16).
  *
@@ -26,7 +27,7 @@ import {
   computeIdempotencyKey,
   validateSellerForShipment,
   aggregatePackageMetrics,
-  estimateCodAmount,
+
   sanitizeForLog,
 } from './helpers';
 import type { GroupItem, SellerForShipping, PickupForShipping } from './helpers';
@@ -280,6 +281,10 @@ export async function createShipmentsForOrder(params: {
   if (!items.length) throw createError('Order has no items.');
 
   const grouped = groupItemsBySeller(items);
+  const sellers = Object.keys(grouped);
+  const shares = allocateProportionally(pm === 'COD' ? order.totalAmount : 0,
+    sellers.map(id=>grouped[id].reduce((n,i)=>n+i.total,0)));
+  const collect = new Map(sellers.map((id,i)=>[id,shares[i]]));
   const results: CreatedShipmentView[] = [];
 
   for (const [sellerId, sellerItems] of Object.entries(grouped)) {
@@ -313,7 +318,7 @@ export async function createShipmentsForOrder(params: {
     );
 
     if (blockReason) {
-      results.push(await persistBlocked(params.orderId, sellerId, pm, sellerItems, blockReason));
+      results.push(await persistBlocked(params.orderId, sellerId, pm, sellerItems, blockReason, collect.get(sellerId)!));
       continue;
     }
 
@@ -327,7 +332,7 @@ export async function createShipmentsForOrder(params: {
       sellerName: pickup?.storeName || seller?.storeName || '',
       idempotencyKey,
       paymentMode: pm,
-      codAmount: estimateCodAmount(sellerItems, pm, order.shippingAmount || 0),
+      codAmount: collect.get(sellerId)!,
       declaredAmount: sellerItems.reduce((a, i) => a + i.total, 0),
       weight: pkg.weight,
       length: pkg.length,
@@ -395,7 +400,8 @@ async function persistBlocked(
   sellerId: string,
   paymentMode: 'PREPAID' | 'COD',
   sellerItems: GroupItem[],
-  reason: string
+  reason: string,
+  codAmount: number
 ): Promise<CreatedShipmentView> {
   const pkg = aggregatePackageMetrics(sellerItems);
   try {
@@ -407,7 +413,7 @@ async function persistBlocked(
         provider: SHIPMENT_PROVIDER,
         status: 'PENDING_PROVIDER_CONFIRMATION',
         paymentMode,
-        codAmount: estimateCodAmount(sellerItems, paymentMode),
+        codAmount,
         weight: pkg.weight,
         length: pkg.length,
         width: pkg.width,

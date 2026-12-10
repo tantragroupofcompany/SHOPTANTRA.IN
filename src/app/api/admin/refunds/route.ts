@@ -79,6 +79,7 @@ export async function POST(request: Request) {
 
     const result = await initiateOrderRefund({
       orderId,
+      retryRefundId: typeof body.retryRefundId === 'string' ? body.retryRefundId : undefined,
       amount: amount !== undefined ? Number(amount) : undefined,
       reason: reason || 'Admin initiated refund',
       speed: speed === 'optimum' ? 'optimum' : 'normal',

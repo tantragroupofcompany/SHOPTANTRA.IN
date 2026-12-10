@@ -121,7 +121,9 @@ export async function POST(request: Request) {
     if (discountAmount !== orderData.discountAmount || taxAmount !== orderData.taxAmount || shippingAmount !== orderData.shippingAmount) {
       return NextResponse.json({error:'Your order total changed. Refresh checkout before paying.'},{status:409});
     }
-    const totalAmount = round2(computedSubtotal + shippingAmount + taxAmount - discountAmount);
+    const buckets = buildSellerBuckets({items, taxAmount, shippingAmount, discountAmount});
+    const chargePaise = buckets.reduce((sum, bucket) => sum + Math.round(bucket.totalAmount * 100), 0);
+    const totalAmount = chargePaise / 100;
 
     if (totalAmount <= 0) {
       return NextResponse.json({ error: 'Invalid amount requested' }, { status: 400 });
@@ -132,7 +134,7 @@ export async function POST(request: Request) {
     // Keep each note value strictly under Razorpay's 256-char limit so
     // orders.create() never fails on large carts/addresses.
     const options = {
-      amount: Math.round(totalAmount * 100),
+      amount: chargePaise,
       currency,
       receipt,
       notes: {
@@ -148,7 +150,7 @@ export async function POST(request: Request) {
     await createPendingRazorpayOrders({
       buyerId, buyerName: orderData.buyerName, buyerEmail: orderData.buyerEmail, buyerPhone: orderData.buyerPhone,
       shippingAddress: orderData.shippingAddress, couponCode: discount.couponCode, checkoutGroupId: randomUUID(), razorpayOrderId: order.id,
-      buckets: buildSellerBuckets({items, taxAmount, shippingAmount, discountAmount}),
+      buckets,
     });
     return NextResponse.json({
       success: true,

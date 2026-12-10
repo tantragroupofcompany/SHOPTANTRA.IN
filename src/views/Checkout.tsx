@@ -90,11 +90,11 @@ export default function Checkout() {
   }>({ awbNumber: null, carrierName: 'Shipping Xpress', status: null });
 
   const subtotal = useMemo(() => {
-    return cart.reduce((acc, item) => {
+    return paise(cart.reduce((acc, item) => {
       const p = item?.product;
       const qty = item?.quantity || 0;
       return acc + (p?.price || 0) * qty;
-    }, 0);
+    }, 0)) / 100;
   }, [cart]);
 
   const discountAmount = percentOfInr(subtotal, couponDiscount);
@@ -365,12 +365,19 @@ export default function Checkout() {
 
       const shippingPayload = buildShippingAddress();
 
+      const session = await fetch('/api/checkout/session',{method:'POST'});
+      if (!session.ok) throw new Error('Checkout session could not be started. Please retry.');
+      const attemptKey = JSON.stringify([profile?.id || user?.id || '',shippingPayload,couponCode,grandTotal,cart.map(i=>[i.product.id,i.quantity])]);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(attemptKey)));
+      const attemptSlot = 'shop-cod-'+Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+      const reference = sessionStorage.getItem(attemptSlot) || 'txn_cod_'+crypto.randomUUID();
+      sessionStorage.setItem(attemptSlot,reference);
       const verifyRes = await fetch('/api/checkout/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           gateway: 'COD',
-          transactionReference: `txn_cod_${crypto.randomUUID()}`,
+          transactionReference: reference,
           amount: grandTotal,
           method: 'COD',
           orderData: {
@@ -422,6 +429,7 @@ export default function Checkout() {
           return;
         }
 
+        sessionStorage.removeItem(attemptSlot);
         setCompletedInvoice(snapshotInvoice('cod', 'COD_PENDING (Pay on Delivery)'));
         setTxnDetails({
           orderId,

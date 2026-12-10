@@ -44,6 +44,7 @@ test('legacy media and explicit primary flags survive catalogue reads', () => {
   for (const primary of [{isPrimary:true}, {is_primary:true}]) {
     assert.deepEqual(productImages(JSON.stringify([other,{image:main,...primary},main])), expected);
   }
+  assert.deepEqual(productImages('//shop.example/primary.webp'), expected.slice(0,1));
   assert.deepEqual(productImages(main), expected.slice(0,1));
   assert.deepEqual(productImages('[malformed'), []);
   assert.deepEqual(productImages('/placeholder.jpg'), []);
@@ -73,4 +74,28 @@ test('production and preview credentials cannot be interchanged', async () => {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
+});
+
+test('seller subtotals conserve fractional legacy prices and never allocate negative spare paise', async () => {
+  const {buildSellerBuckets} = await import('../src/lib/razorpayOrderService');
+  for (const sellers of [['a', 'a'], ['a', 'b']]) {
+    const items = sellers.map((sellerId, i) => ({sellerId, productId:String(i), title:'Test item', price:1.004, quantity:1}));
+    const buckets = buildSellerBuckets({items, shippingAmount:70, taxAmount:0.36, discountAmount:0});
+    assert.equal(buckets.reduce((n,b) => n + Math.round(b.totalAmount * 100), 0), 7237);
+    assert.equal(buckets.reduce((n,b) => n + Math.round(b.subtotal * 100), 0), 201);
+  }
+  const {allocateProportionally} = await import('../src/lib/razorpay');
+  const shares = allocateProportionally(0.03, [1,1,1,1,1,1]);
+  assert.ok(shares.every(n => n >= 0));
+  assert.equal(shares.reduce((sum,n) => sum + Math.round(n*100),0),3);
+});
+
+test('only public MP4 and HLS in the authorized seller folder are accepted', async () => {
+  const {sellerVideoUrl} = await import('../src/lib/productVideo');
+  const origin='https://shop.supabase.co';
+  const prefix=origin+'/storage/v1/object/public/product-videos/seller-a/';
+  for(const path of ['demo.mp4','how-to/index.m3u8']) assert.equal(sellerVideoUrl(prefix+path,'seller-a',origin),prefix+path);
+  for(const src of [prefix+'a.svg',prefix+'a.mp4?token=secret',prefix+'../seller-b/movie.mp4',
+    prefix+'%2e%2e%2fseller-b/movie.mp4',prefix.replace('shop.supabase.co','other.supabase.co')+'a.mp4'])
+    assert.equal(sellerVideoUrl(src,'seller-a',origin),null);
 });

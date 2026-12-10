@@ -3,6 +3,7 @@ import { getRazorpayConfig, round2 } from './razorpay';
 
 export interface InitiateRefundParams {
   orderId: string;
+  retryRefundId?: string;
   amount?: number; // omit for full remaining refund
   reason?: string;
   speed?: 'normal' | 'optimum';
@@ -127,6 +128,9 @@ export async function syncOrderRefundTotalsAndSellerLedger(orderId: string, paym
         const previousAdjustment = round2(Number(settlement.refundAdjustment || 0));
         const delta = round2(targetSellerAdjustment - previousAdjustment);
 
+        if (isFullOrderRefund && delta <= 0.009 && settlement.status !== 'TRANSFERRED') {
+          await tx.sellerSettlement.update({where:{id:settlement.id},data:{status:'CANCELLED',failureReason:'Order fully refunded to buyer'}});
+        }
         if (delta > 0.009) {
           const nextNet = round2(Math.max(0, settlement.sellerAmount - targetSellerAdjustment));
           const nextSettlementStatus =
@@ -316,6 +320,12 @@ export async function initiateOrderRefund(params: InitiateRefundParams) {
   const reason = (params.reason || 'Admin initiated refund').slice(0, 200);
   const reservation = await prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${order.id} FOR UPDATE`;
+    if (params.retryRefundId) {
+      const previous = await tx.refund.findFirst({where:{id:params.retryRefundId,orderId:order.id,paymentId:capturedPayment.id,
+        status:'PENDING',razorpayRefundId:null,notes:'idempotent-v1'}});
+      if (!previous) throw Object.assign(new Error('This reservation is not eligible for replay. Reconcile it with the provider.'),{status:409});
+      return previous;
+    }
     const reserved = await tx.refund.aggregate({where:{orderId:order.id,status:{in:['PROCESSED','PENDING']}},_sum:{amount:true}});
     const remaining = round2(capturedPayment.amount - (reserved._sum.amount || 0));
     const amount = params.amount == null ? remaining : round2(params.amount);
@@ -323,22 +333,32 @@ export async function initiateOrderRefund(params: InitiateRefundParams) {
       throw Object.assign(new Error('Amount exceeds the remaining refundable balance or is invalid.'), {status:400});
     }
     return tx.refund.create({data:{orderId:order.id,paymentId:capturedPayment.id,amount,status:'PENDING',speed,
-      reason, initiatedBy:params.initiatedBy}});
+      reason, notes:'idempotent-v1', initiatedBy:params.initiatedBy}});
   });
   const requestedAmount = reservation.amount;
+  await syncOrderRefundTotalsAndSellerLedger(order.id,capturedPayment.id);
+  const notes = {orderId:order.id, orderNumber:order.orderNumber, reason:reservation.reason || '',
+    shopRefundId:reservation.id, initiatedBy:(reservation.initiatedBy || '').slice(0,100)};
   let rzpRefund;
   try {
-    rzpRefund = await rzpConfig.client.payments.refund(capturedPayment.razorpayPaymentId, {
-      amount: Math.round(requestedAmount * 100), speed,
-      notes:{orderId:order.id, orderNumber:order.orderNumber, reason,
-        shopRefundId:reservation.id, initiatedBy:params.initiatedBy.slice(0, 100)},
-    });
+    // SDK 2.9 drops X-Refund-Idempotency. Send this one documented API call
+    // directly, with the same persisted request body and key on every replay.
+    const response = await fetch('https://api.razorpay.com/v1/payments/'+encodeURIComponent(capturedPayment.razorpayPaymentId)+'/refund',{
+      method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+      headers:{'Content-Type':'application/json','X-Refund-Idempotency':reservation.id,
+        Authorization:'Basic '+Buffer.from(rzpConfig.keyId+':'+rzpConfig.keySecret).toString('base64')},
+      body:JSON.stringify({amount:Math.round(requestedAmount*100),speed:reservation.speed,notes})});
+    if (!response.ok) throw Object.assign(new Error('Provider rejected refund request'),{statusCode:response.status});
+    rzpRefund = await response.json();
+    if (rzpRefund.payment_id !== capturedPayment.razorpayPaymentId || Number(rzpRefund.amount) !== Math.round(requestedAmount*100) ||
+        rzpRefund.currency !== 'INR' || !rzpRefund.id) throw new Error('Unexpected provider refund details');
   } catch (err: any) {
     // On an ambiguous network outcome, hold the amount until reconciliation.
     // Only a definitive rejection releases it for another request.
-    const rejected = [400, 401, 403, 404, 422].includes(Number(err?.statusCode));
+    const rejected = !params.retryRefundId && [400, 401, 403, 404, 422].includes(Number(err?.statusCode));
     await prisma.refund.updateMany({where:{id:reservation.id,status:'PENDING',razorpayRefundId:null},
       data:{status:rejected ? 'FAILED' : 'PENDING', failureReason:rejected ? 'Provider rejected refund' : 'Awaiting provider reconciliation'}});
+    await syncOrderRefundTotalsAndSellerLedger(order.id,capturedPayment.id);
     throw Object.assign(new Error(rejected ? 'Refund was rejected by the provider.' : 'Refund outcome is pending reconciliation.'), {status:502});
   }
 

@@ -249,21 +249,16 @@ export async function resolveServerDiscount(params: {
  * to the target total (rounded to 2 decimal places).
  */
 export function allocateProportionally(total: number, weights: number[]): number[] {
-  if (weights.length === 0) return [];
-  if (weights.length === 1) return [round2(total)];
-  const weightSum = weights.reduce((acc, w) => acc + Math.max(0, w), 0);
-  if (weightSum <= 0) {
-    const even = round2(total / weights.length);
-    const arr = weights.map(() => even);
-    const diff = round2(total - arr.reduce((a, b) => a + b, 0));
-    arr[0] = round2(arr[0] + diff);
-    return arr;
-  }
-  const allocated = weights.map((w) => round2((total * Math.max(0, w)) / weightSum));
-  const allocatedSum = round2(allocated.reduce((a, b) => a + b, 0));
-  const remainder = round2(total - allocatedSum);
-  if (remainder !== 0) {
-    allocated[0] = round2(allocated[0] + remainder);
-  }
-  return allocated;
+  if (!weights.length) return [];
+  const paise = Math.round(round2(total) * 100);
+  const positive = weights.map(w => Math.max(0, w));
+  const sum = positive.reduce((a, b) => a + b, 0);
+  const shares = positive.map(w => Math.abs(paise) * (sum ? w / sum : 1 / weights.length));
+  const allocated = shares.map(Math.floor);
+  const remaining = Math.abs(paise) - allocated.reduce((a, b) => a + b, 0);
+  // Largest remainders get the spare paise; no seller absorbs everyone's rounding.
+  const priority = shares.map((s, i) => ({i, remainder: s - allocated[i]}))
+    .sort((a, b) => b.remainder - a.remainder || a.i - b.i);
+  for (const {i} of priority.slice(0, remaining)) allocated[i]++;
+  return allocated.map(n => n * Math.sign(paise) / 100);
 }

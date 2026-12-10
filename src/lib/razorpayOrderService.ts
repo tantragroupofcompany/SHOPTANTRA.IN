@@ -1,8 +1,9 @@
+import { Prisma } from '@prisma/client';
 import { nextOrderNumbers } from './orderNumbers';
 import crypto from 'crypto';
 import { prisma } from './prisma';
 import { sendOrderConfirmationAlert } from './alerts';
-import { serializeGatewayLogs } from './orderProcessor';
+import { resolveFallbackCommissionRate, serializeGatewayLogs } from './orderProcessor';
 import {
   allocateProportionally,
   extractPaymentMethodDetails,
@@ -40,37 +41,6 @@ export interface CreatePendingOrdersParams {
   idempotencyKey?: string | null;
   retryCheckoutGroupId?: string | null;
   buckets: SellerOrderBucket[];
-}
-
-async function resolveFallbackCommissionRate(category: string): Promise<number | null> {
-  try {
-    const categoryRule = await prisma.commissionRule.findFirst({
-      where: { scope: 'CATEGORY', category, isActive: true },
-    });
-    if (categoryRule) return Number(categoryRule.rate);
-  } catch {
-    // non-fatal
-  }
-  try {
-    const globalRule = await prisma.commissionRule.findFirst({
-      where: { scope: 'GLOBAL', isActive: true },
-    });
-    if (globalRule) return Number(globalRule.rate);
-  } catch {
-    // non-fatal
-  }
-  try {
-    const settings = await prisma.globalSettings.findUnique({
-      where: { id: 'settings' },
-      select: { defaultCommissionRate: true },
-    });
-    if (settings && settings.defaultCommissionRate != null) {
-      return Number(settings.defaultCommissionRate);
-    }
-  } catch {
-    // non-fatal
-  }
-  return null;
 }
 
 async function ensureBuyerRow(
@@ -117,6 +87,7 @@ export function buildSellerBuckets(params: {
   taxAmount: number;
   discountAmount: number;
 }): SellerOrderBucket[] {
+  let goods = 0;
   const map = new Map<string, SellerOrderBucket>();
   for (const item of params.items) {
     const existing = map.get(item.sellerId) || {
@@ -135,17 +106,20 @@ export function buildSellerBuckets(params: {
       quantity: item.quantity,
       category: item.category,
     });
-    existing.subtotal = round2(existing.subtotal + item.price * item.quantity);
+    const lineTotal = item.price * item.quantity;
+    existing.subtotal += lineTotal;
+    goods += lineTotal;
     map.set(item.sellerId, existing);
   }
 
   const buckets = Array.from(map.values());
-  const weights = buckets.map((b) => b.subtotal);
+  const weights = allocateProportionally(round2(goods), buckets.map(b => b.subtotal));
   const discounts = allocateProportionally(params.discountAmount, weights);
   const shippings = allocateProportionally(params.shippingAmount, weights);
   const taxes = allocateProportionally(params.taxAmount, weights);
 
   buckets.forEach((b, idx) => {
+    b.subtotal = weights[idx];
     b.discountAmount = discounts[idx] || 0;
     b.shippingAmount = shippings[idx] || 0;
     b.taxAmount = taxes[idx] || 0;
@@ -418,9 +392,17 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
     sellerPayout: number;
   }> = [];
 
-  const fallbackRate = await resolveFallbackCommissionRate('General');
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Order" WHERE "razorpayOrderId" = ${razorpayOrderId} ORDER BY id FOR UPDATE`;
+    // Lock the same inventory in a consistent order across competing paid carts.
+    const quantities = new Map<string,number>();
+    for (const o of pendingOrders) for (const i of o.items) {
+      if (i.productId) quantities.set(i.productId,(quantities.get(i.productId)||0)+i.quantity);
+    }
+    const ids = [...quantities.keys()].sort();
+    const stocks = ids.length ? await tx.$queryRaw<{id:string; stock:number}[]>`SELECT id, stock FROM "Product" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE` : [];
+    const hasStock = pendingOrders.every(o=>o.items.every(i=>i.productId)) && ids.length===stocks.length &&
+      stocks.every(p=>p.stock >= quantities.get(p.id)!);
     for (const targetOrder of pendingOrders) {
       // Re-read inside transaction to guard against concurrent confirm race
       const freshOrder = await tx.order.findUniqueOrThrow({
@@ -434,6 +416,18 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
         continue;
       }
 
+      if (!hasStock) {
+        // Capture evidence is independent of fulfilment. Staff can refund the paid
+        // amount; this state is deliberately ineligible for shipping or settlement.
+        const order = await tx.order.update({where:{id:freshOrder.id},data:{status:'PAYMENT_REVIEW',paymentStatus:'CAPTURED_REVIEW'}});
+        const payment = await tx.payment.update({where:{id:freshOrder.payments[0].id},data:{
+          status:'PAID', capturedAt:new Date(), razorpayPaymentId, method:methodInfo.method,
+          transactionReference: pendingOrders.length===1 ? razorpayPaymentId : razorpayPaymentId+':'+order.id,
+          webhookVerified:source==='WEBHOOK',failureCode:null,failureReason:null}});
+        await tx.adminNotification.create({data:{title:'Paid order requires refund review',
+          message:`Captured payment for ${order.orderNumber} cannot be fulfilled. Review inventory and refund; no shipment was created.`,type:'ORDER'}});
+        confirmedOrders.push(order); confirmedPayments.push(payment); continue;
+      }
       // Fetch products & decrement stock safely
       const productIds = freshOrder.items.map((i) => i.productId).filter(Boolean) as string[];
       const dbProducts = productIds.length
@@ -464,7 +458,8 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
       const commissionRate =
         productSpecific?.commissionPercent != null
           ? Number(productSpecific.commissionPercent)
-          : fallbackRate ?? (Number(freshOrder.seller?.commissionRate) || 10);
+          : await resolveFallbackCommissionRate(tx, dbProducts.find(p => p.id === freshOrder.items[0]?.productId)?.category || 'General')
+            ?? Number(freshOrder.seller?.commissionRate ?? 10);
       const commissionAmount = round2((order.totalAmount * commissionRate) / 100);
       const sellerPayout = round2(order.totalAmount - commissionAmount);
 
@@ -840,7 +835,8 @@ export async function reconcileRazorpayOrder(razorpayOrderId: string) {
         reconciledAt: new Date().toISOString(),
       },
     });
-    actionTaken = result?.alreadyProcessed ? 'ALREADY_PAID' : 'CONFIRMED_FROM_CAPTURED';
+    actionTaken = result?.order?.paymentStatus === 'CAPTURED_REVIEW' ? 'CAPTURED_REQUIRES_REVIEW'
+      : result?.alreadyProcessed ? 'ALREADY_PAID' : result ? 'CONFIRMED_FROM_CAPTURED' : 'PENDING_ORDER_NOT_FOUND';
 
     // Sync any refunds present on this captured payment
     try {

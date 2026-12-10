@@ -15,7 +15,8 @@ export function productImages(raw: unknown): {url: string; is_primary: boolean}[
   for (const entry of Array.isArray(raw) ? raw : [raw]) {
     const value = typeof entry === 'string' ? entry : entry?.url ?? entry?.image ?? entry?.image_url;
     if (typeof value !== 'string') continue;
-    const url = value.trim();
+    const trimmed = value.trim();
+    const url = /^\/\/[a-z0-9]/i.test(trimmed) ? 'https:' + trimmed : trimmed;
     if (!/^(https?:\/\/|\/(?!\/))/i.test(url) || url === '/placeholder.jpg') continue;
     images.set(url, Boolean(images.get(url) || entry?.isPrimary === true || entry?.is_primary === true));
   }

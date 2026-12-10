@@ -34,6 +34,7 @@ const ProductUpload = () => {
   const [formData, setFormData] = useState({
     title: '',
     shortDescription: '',
+    videoUrl: '',
     description: '',
     category: '',
     tags: '',
@@ -127,6 +128,7 @@ const ProductUpload = () => {
         if (cancelled) return;
         setFormData({
           title: p.title ?? '',
+          videoUrl: p.video_url || '',
           shortDescription: p.short_description ?? '',
           description: p.description ?? '',
           category: p.category ?? '',
@@ -300,6 +302,7 @@ const ProductUpload = () => {
           sku: formData.sku,
           barcode: formData.barcode,
           images: validImages,
+          videoUrl: formData.videoUrl.trim(),
           ...((!isEdit || variantsTouched) ? { variants } : {}),
           tags: formData.tags,
           weight: parseFloat(formData.weight),
@@ -678,6 +681,11 @@ const ProductUpload = () => {
         <Card className="p-6">
           <h2 className="text-xl font-semibold text-gray-900 mb-4">Product Images</h2>
           <div className="space-y-3">
+            <label className="block text-sm font-medium">Product demonstration (optional)
+              <input type="url" value={formData.videoUrl} onChange={e => setFormData({...formData, videoUrl:e.target.value})}
+                className="mt-1 block w-full rounded border p-2" placeholder="HTTPS link to your MP4 or HLS playlist" />
+              <span className="text-xs text-gray-600">Use a video you own in your seller folder in the product-videos bucket.</span>
+            </label>
             {/* File upload posts to the session-authorised upload route so photos
                 land in the seller's own storage folder. The URL slots below
                 remain for sellers who host images elsewhere. */}

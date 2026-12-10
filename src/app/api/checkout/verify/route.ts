@@ -85,6 +85,7 @@ export async function POST(request: Request) {
     if (entity.status !== 'captured') return NextResponse.json({error:'Payment has not been captured. Check order history before retrying.'},{status:409});
     const result = await confirmRazorpayPayment({razorpayOrderId:razorpay_order_id,razorpayPaymentId:razorpay_payment_id,paymentEntity:entity,source:'VERIFY'});
     if (!result) return NextResponse.json({error:'Payment order not found. Contact support before retrying.'},{status:409});
+    if (result.order.paymentStatus === 'CAPTURED_REVIEW') return NextResponse.json({error:'Payment received, but stock changed. Support will review your order. Do not pay again.',orderNumber:result.order.orderNumber},{status:409});
     if (result.order.paymentStatus !== 'PAID') return NextResponse.json({error:'Check order history for the current payment status.'},{status:409});
     return NextResponse.json({success:true,order:{id:result.order.id,orderNumber:result.order.orderNumber}});
   } catch (error: any) {

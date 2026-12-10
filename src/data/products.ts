@@ -16,6 +16,10 @@ export interface Product {
   reviewsCount: number;
   category: string;
   images: string[];
+  videoUrl?: string;
+  sku?: string;
+  createdAt?: string;
+  featured?: boolean;
   description: string;
   stockStatus: 'In Stock' | 'Low Stock' | 'Out of Stock';
   stockCount: number;

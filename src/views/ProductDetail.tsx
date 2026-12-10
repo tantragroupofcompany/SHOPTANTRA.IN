@@ -1,3 +1,4 @@
+import { ProductVideo } from '../components/ProductVideo';
 import { ProductPhoto } from '../components/ProductPhoto';
 import { cataloguePhotos } from '../lib/productImages';
 import { useState, useEffect } from 'react';
@@ -153,7 +154,7 @@ export default function ProductDetail() {
           setSellerLogo(logoUrl);
 
           const price = Number(data.price);
-          const comparePrice = Number(data.comparePrice || data.compare_price || price * 1.3);
+          const comparePrice = Number(data.comparePrice || data.compare_price || price);
           const discount = comparePrice > price ? Math.round(((comparePrice - price) / comparePrice) * 100) : 0;
 
           const dbProduct: Product = {
@@ -164,10 +165,11 @@ export default function ProductDetail() {
             price: price,
             originalPrice: comparePrice,
             discount: discount,
-            rating: Number(data.rating || 4.5),
+            rating: Number(data.rating || 0),
             reviewsCount: Number(data.reviewsCount || data.reviews_count || 0),
             category: data.category || 'General',
             images: imagesArray,
+            videoUrl: data.video_url || undefined,
             description: data.description || '',
             stockStatus: data.stock > 5 ? 'In Stock' : data.stock > 0 ? 'Low Stock' : 'Out of Stock',
             stockCount: data.stock || 0,
@@ -175,6 +177,7 @@ export default function ProductDetail() {
             specifications: specifications || {},
             reviews: []
           };
+          setQuantity(1);
           setActiveImage(imagesArray[0]);
           setProduct(dbProduct);
           await fetchReviews(dbProduct.id);
@@ -217,7 +220,7 @@ export default function ProductDetail() {
             userName:
               [r.users?.first_name, r.users?.last_name].filter(Boolean).join(' ').trim() ||
               'Customer',
-            rating: Number(r.rating || 5),
+            rating: Number(r.rating),
             comment: r.comment || '',
             date: r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '',
             status: r.status || 'approved',
@@ -365,6 +368,7 @@ export default function ProductDetail() {
             />
           </div>
 
+          {product.videoUrl && <ProductVideo key={product.videoUrl} src={product.videoUrl} poster={product.images[0]} title={product.title} />}
           {/* Thumbnails row */}
           {product.images.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-2">
@@ -425,7 +429,7 @@ export default function ProductDetail() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Inclusive of all taxes (GST Support Enabled)</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">GST and shipping are calculated at checkout.</p>
             </div>
             {product.discount > 0 && (
               <span className="bg-green-100 text-green-700 text-sm font-extrabold px-3 py-1.5 rounded-lg">

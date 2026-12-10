@@ -6,7 +6,7 @@ import {
   recordRazorpayPaymentFailure,
 } from '../../../../lib/razorpayOrderService';
 import { syncRazorpayRefundEntity } from '../../../../lib/refundService';
-import { getRazorpayConfig, getRazorpayWebhookSecret, verifyRazorpayWebhookSignature } from '../../../../lib/razorpay';
+import { getRazorpayWebhookSecret, verifyRazorpayWebhookSignature } from '../../../../lib/razorpay';
 
 function extractPaymentEntity(payload: any): any | null {
   return payload?.payload?.payment?.entity || null;
@@ -19,8 +19,8 @@ function extractRefundEntity(payload: any): any | null {
 async function markWebhookEvent(eventId: string | undefined, status: 'PROCESSED' | 'FAILED' | 'IGNORED', errorMessage?: string) {
   if (!eventId) return;
   try {
-    await prisma.webhookEvent.update({
-      where: { eventId },
+    await prisma.webhookEvent.updateMany({
+      where: { eventId, ...(status === 'FAILED' ? {status:{notIn:['PROCESSED','IGNORED']}} : {}) },
       data: { status, errorMessage: errorMessage ?? null, processedAt: status === 'PROCESSED' || status === 'FAILED' ? new Date() : null },
     });
   } catch (e) { console.warn(`Failed to mark webhook event ${eventId} as ${status}:`, e); }
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     }
 
     const secret = getRazorpayWebhookSecret();
-    if (!secret || !getRazorpayConfig()) {
+    if (!secret) {
       return NextResponse.json({ error: 'Webhook verification failed: missing configuration' }, { status: 500 });
     }
 
@@ -68,8 +68,8 @@ export async function POST(request: Request) {
           alreadyProcessed: existing.status === 'PROCESSED', eventId,
         });
       }
-      if (!existing) await prisma.webhookEvent.create({
-        data: {
+      if (!existing) await prisma.webhookEvent.createMany({
+        skipDuplicates:true, data: {
           eventId, gateway: 'RAZORPAY', eventType: event,
           razorpayOrderId: extractPaymentEntity(payload)?.order_id || null,
           razorpayPaymentId: extractPaymentEntity(payload)?.id || null,
