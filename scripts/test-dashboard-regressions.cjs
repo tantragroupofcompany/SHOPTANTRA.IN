@@ -313,7 +313,7 @@ check('every sidebar drill-down target maps to a real detail builder', () => {
 // ---------------------------------------------------------------------------
 console.log('\n[5] API authorization coverage (no public data leak)');
 
-const mw = read('src/middleware.ts');
+const mw = read('src/proxy.ts');
 
 check('/api/analytics is inside a guarded RBAC branch', () => {
   assert.ok(

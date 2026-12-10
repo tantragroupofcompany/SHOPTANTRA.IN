@@ -59,8 +59,8 @@ export default function AdminReports() {
 
   // Export report to CSV/Excel (UTF-8 BOM added for Excel compatibility)
   const handleExportCSV = () => {
-    let headers: string[] = [];
-    let rows: string[][] = [];
+    let headers: string[];
+    let rows: string[][];
 
     if (reportType === 'revenue') {
       headers = ['Billing Date', 'Orders Fulfilled', 'Gross Revenue (INR)', 'Avg Order Value (INR)', 'Commission Earned (INR)'];

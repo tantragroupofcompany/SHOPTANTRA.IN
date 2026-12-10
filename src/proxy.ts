@@ -7,7 +7,7 @@ const rateLimitMap = new Map<string, number[]>();
 const LIMIT = 100; // max requests
 const WINDOW = 60 * 1000; // 1 minute window in ms
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const ip = request.headers.get('x-forwarded-for') || '127.0.0.1';
   const path = request.nextUrl.pathname;
   const response = NextResponse.next();

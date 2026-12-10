@@ -84,7 +84,12 @@ export async function ensureMarketplaceTables(): Promise<void> {
       HAVING COUNT(*) > 1
     ) d;
     IF dup_count = 0 AND NOT EXISTS (
-      SELECT 1 FROM pg_constraint WHERE conname = 'Review_productId_userId_key'
+      -- Prisma db push can enforce the same rule with a standalone unique index.
+      SELECT 1 FROM pg_index
+      WHERE indrelid = '"Review"'::regclass AND indisunique AND indisvalid
+        AND indpred IS NULL AND indnkeyatts = 2
+        AND pg_get_indexdef(indexrelid, 1, true) = '"productId"'
+        AND pg_get_indexdef(indexrelid, 2, true) = '"userId"'
     ) THEN
       ALTER TABLE "Review" ADD CONSTRAINT "Review_productId_userId_key" UNIQUE ("productId", "userId");
     END IF;

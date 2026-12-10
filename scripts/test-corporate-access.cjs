@@ -674,41 +674,41 @@ async function main() {
   });
 
   // --- Edge perimeter ---------------------------------------------------------
-  section('[G2] The real edge middleware (src/middleware.ts) enforces the same matrix');
-  const edge = loadTsModule('src/middleware.ts');
+  section('[G2] The real Next.js proxy (src/proxy.ts) enforces the same matrix');
+  const edge = loadTsModule('src/proxy.ts');
 
   await check('edge: anonymous /api/corporate/dashboard -> 401 before any handler runs', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/dashboard'));
+    const res = await edge.proxy(reqGet('/api/corporate/dashboard'));
     assert.strictEqual(res.status, 401);
   });
   await check('edge: SELLER session on /api/corporate/dashboard -> 403', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/dashboard', t.seller));
+    const res = await edge.proxy(reqGet('/api/corporate/dashboard', t.seller));
     assert.strictEqual(res.status, 403);
   });
   await check('edge: BUYER session on /api/corporate/finance -> 403', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/finance', t.buyer));
+    const res = await edge.proxy(reqGet('/api/corporate/finance', t.buyer));
     assert.strictEqual(res.status, 403);
   });
   await check('edge: expired token -> 401', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/dashboard', t.expired));
+    const res = await edge.proxy(reqGet('/api/corporate/dashboard', t.expired));
     assert.strictEqual(res.status, 401);
   });
   await check('edge: alg:none token -> 401', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/dashboard', t.none));
+    const res = await edge.proxy(reqGet('/api/corporate/dashboard', t.none));
     assert.strictEqual(res.status, 401);
   });
   await check('edge: FOUNDER session passes through with security headers attached', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/dashboard', t.corp));
+    const res = await edge.proxy(reqGet('/api/corporate/dashboard', t.corp));
     assert.strictEqual(res.status, 200, 'an authorized request must not be blocked');
     assert.ok(res.headers.get('Content-Security-Policy'), 'security headers must still be applied');
     assert.ok(res.headers.get('X-Frame-Options') === 'DENY');
   });
   await check('edge: anonymous POST /api/corporate/login stays reachable (public path)', async () => {
-    const res = await edge.middleware(reqPost('/api/corporate/login', {}));
+    const res = await edge.proxy(reqPost('/api/corporate/login', {}));
     assert.strictEqual(res.status, 200, 'the sign-in endpoint must remain public');
   });
   await check('edge: anonymous GET /api/corporate/logout stays reachable (expiry escape hatch)', async () => {
-    const res = await edge.middleware(reqGet('/api/corporate/logout'));
+    const res = await edge.proxy(reqGet('/api/corporate/logout'));
     assert.strictEqual(res.status, 200, 'logout must be reachable with an expired session');
   });
   await check('edge: cross-origin POST is rejected by the CSRF check (403)', async () => {
@@ -722,7 +722,7 @@ async function main() {
       },
       body: JSON.stringify({ sellerId: 's1', action: 'approve' }),
     });
-    const res = await edge.middleware(req);
+    const res = await edge.proxy(req);
     assert.strictEqual(res.status, 403);
     const body = await res.json();
     assert.ok(/csrf/i.test(body.error));
@@ -774,7 +774,7 @@ async function main() {
   const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
   await check('edge middleware guards /api/corporate with exactly the three executive roles', () => {
-    const m = read('src/middleware.ts');
+    const m = read('src/proxy.ts');
     assert.ok(
       m.includes("requireRole(request, ['FOUNDER', 'CEO_MD', 'CHAIRMAN'])"),
       'corporate prefix must require the executive role list'
@@ -786,7 +786,7 @@ async function main() {
     assert.ok(m.includes('isCorporateLogout'), 'logout exemption must remain explicit');
   });
   await check('public API list exposes login+verify only - never a data route', () => {
-    const m = read('src/middleware.ts');
+    const m = read('src/proxy.ts');
     const list = (m.match(/const publicApiPaths = \[([\s\S]*?)\]/) || [])[1] || '';
     assert.ok(list.includes("'/api/corporate/login'"));
     assert.ok(list.includes("'/api/corporate/verify'"));

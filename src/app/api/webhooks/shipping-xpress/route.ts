@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ received: false, reason: 'Invalid webhook secret.' }, { status: 401 });
   }
 
-  let payload: any = null;
+  let payload: any;
   try {
     payload = await request.json();
   } catch {

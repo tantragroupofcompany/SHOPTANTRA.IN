@@ -498,7 +498,7 @@ async function persistShipment(
     rawResponse: raw == null ? Prisma.JsonNull : (raw as Prisma.InputJsonValue),
   };
 
-  let created: any = null;
+  let created: any;
   try {
     created = await prisma.shipment.create({ data: base });
   } catch (e: any) {

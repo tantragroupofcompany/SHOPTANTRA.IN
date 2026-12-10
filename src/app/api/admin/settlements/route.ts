@@ -83,7 +83,7 @@ export async function POST(request: Request) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      let updatedStatus = '';
+      let updatedStatus: string;
       if (action === 'HOLD') {
         updatedStatus = 'HELD';
       } else if (action === 'RELEASE') {

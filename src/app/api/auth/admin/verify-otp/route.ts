@@ -4,12 +4,10 @@ import { verifyPassword } from '../../../../../lib/authUtils';
 import jwt from 'jsonwebtoken';
 import { getJwtSecretString } from '../../../../../lib/corporateAuth';
 
-// Resolved through the shared helper so that a missing JWT_SECRET fails loudly
-// in production instead of silently falling back to a publicly-known key.
-const JWT_SECRET = getJwtSecretString();
-
 export async function POST(request: Request) {
   try {
+    // Route discovery during next build does not need a signing key.
+    const JWT_SECRET = getJwtSecretString();
     const { email, otp } = await request.json();
 
     if (!email || !otp) {

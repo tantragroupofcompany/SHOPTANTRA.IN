@@ -36,10 +36,9 @@ import { requireOrderAccess } from '../../../../lib/sellerAuth';
  * no AWB. It never touches stock.
  */
 export async function POST(request: Request) {
-  let orderId: string | null = null;
   try {
     const body = await request.json();
-    orderId = body?.orderId || null;
+    const orderId: string | null = body?.orderId || null;
     if (!orderId) {
       return NextResponse.json({ error: 'Order ID is required' }, { status: 400 });
     }
