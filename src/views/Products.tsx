@@ -1,3 +1,5 @@
+import { ProductPhoto } from '../components/ProductPhoto';
+import { productImages as readProductImages } from '../lib/productImages';
 import { useState, useMemo, useEffect } from 'react';
 import { Heart, Star, Search, ChevronDown, Sparkles } from 'lucide-react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
@@ -32,20 +34,8 @@ export default function ProductsPage() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            let imagesArray: string[] = [];
-            if (item.images) {
-              try {
-                const parsed = typeof item.images === 'string' ? JSON.parse(item.images) : item.images;
-                imagesArray = Array.isArray(parsed) 
-                  ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                  : [];
-              } catch (e) {
-                console.warn('Failed to parse catalog product images:', e);
-              }
-            }
-            if (imagesArray.length === 0) {
-              imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-            }
+            const imagesArray = readProductImages(item.images).map(image => image.url);
+            if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
             let variants = { colors: [], sizes: [] };
             if (item.variants) {
@@ -293,7 +283,7 @@ export default function ProductsPage() {
 
                     {/* Image */}
                     <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
-                      <img
+                      <ProductPhoto
                         src={p.images[0]}
                         alt={p.title}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

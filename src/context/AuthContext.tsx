@@ -108,7 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     // 3. Listen to Supabase Auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, sbSession) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, sbSession: Session | null) => {
       if (sbSession) {
         setSession(sbSession);
         setUser(sbSession.user);

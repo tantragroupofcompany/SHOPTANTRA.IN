@@ -1,3 +1,4 @@
+import { ProductPhoto } from '../../components/ProductPhoto';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronDown, Download, RotateCcw } from 'lucide-react';
@@ -9,7 +10,7 @@ import { Modal } from '../../components/ui/Modal';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { supabase } from '../../lib/supabase';
-import { Order, OrderItem, Product } from '../../types';
+import { Order, OrderItem } from '../../types';
 
 const OrderHistory = () => {
   const { user } = useAuth();
@@ -117,7 +118,14 @@ const OrderHistory = () => {
         if (!product || String(product.status || '').toUpperCase() !== 'ACTIVE') {
           continue; // delisted or awaiting approval - cannot be re-added
         }
-        addToCart(product as Product, it.quantity || 1);
+        addToCart({
+          id: product.id, title: product.title, price: product.price,
+          images: product.images || [], sellerId: product.seller_id, seller: product.seller_name || '',
+          originalPrice: product.compare_price || product.price, category: product.category,
+          discount: 0, rating: product.rating || 0, reviewsCount: 0, reviews: [],
+          stockCount: product.stock, stockStatus: product.stock > 0 ? 'In Stock' : 'Out of Stock',
+          description: product.description || '', specifications: {}, variants: {},
+        }, it.quantity || 1);
         added += 1;
       }
       if (!added) {
@@ -292,6 +300,7 @@ const OrderHistory = () => {
                 <div className="space-y-2">
                   {selectedOrder.order_items.map((item: OrderItem) => (
                     <div key={item.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                      <ProductPhoto src={item.image_url || "/product-unavailable.svg"} alt="" className="mr-3 w-12 h-12 object-contain" />
                       <div className="flex-1">
                         <p className="font-medium text-gray-900">{item.title}</p>
                         <p className="text-sm text-gray-500">Qty: {item.quantity}</p>

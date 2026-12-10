@@ -415,7 +415,7 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
       const paddedSequence = String(nextSequence).padStart(6, '0');
       const orderNumber = `SHP-${currentYear}-${paddedSequence}`;
 
-      const isPendingMethod = gateway === 'COD' || gateway === 'MANUAL_UPI' || method === 'COD' || method === 'UPI';
+      const isPendingMethod = gateway === 'COD' || String(gateway) === 'MANUAL_UPI' || method === 'COD' || method === 'UPI';
       const finalPaymentStatus = isPendingMethod 
         ? (method === 'COD' || gateway === 'COD' ? 'COD_PENDING' : 'UPI_VERIFICATION_PENDING') 
         : 'PAID';
@@ -629,6 +629,7 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
           key_secret: process.env.RAZORPAY_KEY_SECRET!,
         });
         const transferRef = result.payment.razorpayPaymentId || result.payment.transactionReference;
+        if (!transferRef || !result.seller?.razorpayLinkedAccountId) throw new Error("Missing transfer reference or seller account.");
         const transfer: any = await rzp.payments.transfer(transferRef, {
           transfers: [
             {

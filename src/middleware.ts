@@ -8,7 +8,7 @@ const LIMIT = 100; // max requests
 const WINDOW = 60 * 1000; // 1 minute window in ms
 
 export async function middleware(request: NextRequest) {
-  const ip = request.ip || request.headers.get('x-forwarded-for') || '127.0.0.1';
+  const ip = request.headers.get('x-forwarded-for') || '127.0.0.1';
   const path = request.nextUrl.pathname;
   const response = NextResponse.next();
 
@@ -21,7 +21,7 @@ export async function middleware(request: NextRequest) {
   // is ever embedded; unknown hosts fall back to the static list.
   const supabaseHost = (() => {
     try {
-      const raw = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+      const raw = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
       const host = raw ? new URL(raw).host : '';
       return host && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host) ? host : '';
     } catch {
@@ -29,7 +29,7 @@ export async function middleware(request: NextRequest) {
     }
   })();
   const imgSrc = `img-src 'self' blob: data: https://images.pexels.com https://images.unsplash.com${supabaseHost ? ` https://${supabaseHost}` : ' https://*.supabase.co https://*.supabase.in'}`;
-  const connectSrc = `connect-src 'self' https://api.razorpay.com${supabaseHost ? ` https://${supabaseHost}` : ' https://*.supabase.co https://*.supabase.in'}`;
+  const connectSrc = `connect-src 'self' https://checkout.razorpay.com https://api.razorpay.com${supabaseHost ? ` https://${supabaseHost}` : ' https://*.supabase.co https://*.supabase.in'}`;
   const cspHeader = `
     default-src 'self';
     script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com;

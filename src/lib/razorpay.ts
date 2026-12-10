@@ -29,7 +29,8 @@ export interface RazorpayClientConfig {
 export function getRazorpayConfig(): RazorpayClientConfig | null {
   const keyId = String(process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (!keyId || !keySecret) {
+  const testOnly = process.env.VERCEL_ENV === 'preview' || process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
+  if (!keyId || !keySecret || (testOnly && !keyId.startsWith('rzp_test_'))) {
     return null;
   }
   return {

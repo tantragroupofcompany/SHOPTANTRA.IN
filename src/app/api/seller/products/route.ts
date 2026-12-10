@@ -1,3 +1,4 @@
+import { productImages as readProductImages } from '../../../../lib/productImages';
 import { NextResponse } from 'next/server';
 import { prisma } from '../../../../lib/prisma';
 import { requireRole } from '../../../../middleware/index';
@@ -46,8 +47,9 @@ async function requireSeller(request: Request): Promise<
   const actingRole = (guard as any).role as string;
   const sessionUserId = (guard as any).userId as string | undefined;
 
+  if (!sessionUserId) return NextResponse.json({error:'Sign in again.'}, {status:401});
   const seller = await prisma.seller.findFirst({
-    where: sessionUserId ? { OR: [{ userId: sessionUserId }, { id: sessionUserId }] } : undefined,
+    where: { OR: [{ userId: sessionUserId }, { id: sessionUserId }] },
   });
 
   // Executives/admins are not sellers, so they have no own-seller row; they are
@@ -71,45 +73,7 @@ async function requireSeller(request: Request): Promise<
  * invalid image value (no undefined, no bare null, no junk JSON).
  */
 function normalizeImages(images: unknown): string {
-  let parsed: unknown = images;
-
-  if (typeof parsed === 'string') {
-    const trimmed = parsed.trim();
-    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        parsed = null;
-      }
-    } else if (trimmed) {
-      parsed = [trimmed]; // plain single URL string
-    } else {
-      parsed = null;
-    }
-  }
-
-  const entries: { url: string; is_primary: boolean }[] = [];
-  const push = (value: unknown) => {
-    let url = '';
-    if (typeof value === 'string') {
-      url = value.trim();
-    } else if (value && typeof value === 'object') {
-      const candidate =
-        (value as { url?: unknown }).url ?? (value as { image?: unknown }).image;
-      if (typeof candidate === 'string') url = candidate.trim();
-    }
-    if (url && !entries.some((e) => e.url === url)) {
-      entries.push({ url, is_primary: entries.length === 0 });
-    }
-  };
-
-  if (Array.isArray(parsed)) {
-    parsed.forEach(push);
-  } else if (parsed && typeof parsed === 'object') {
-    push((parsed as { url?: unknown }).url);
-  }
-
-  return JSON.stringify(entries);
+  return JSON.stringify(readProductImages(images));
 }
 
 // GET /api/seller/products
@@ -136,17 +100,7 @@ export async function GET(request: Request) {
 
     // Format products to return matching camelCase or snake_case as expected
     const formattedProducts = products.map(product => {
-      let productImages: any[] = [];
-      if (product.images) {
-        try {
-          productImages = JSON.parse(product.images);
-        } catch (e) {
-          console.warn('Failed to parse product images JSON:', e);
-        }
-      }
-      if (productImages.length === 0) {
-        productImages = [{ url: '/placeholder.jpg', isPrimary: true }];
-      }
+      const productImages = readProductImages(product.images);
 
       return {
         id: product.id,

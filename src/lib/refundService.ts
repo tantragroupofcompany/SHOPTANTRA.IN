@@ -35,6 +35,7 @@ function mapRazorpayRefundStatus(rawStatus: string): 'PENDING' | 'PROCESSED' | '
  */
 export async function syncOrderRefundTotalsAndSellerLedger(orderId: string, paymentId: string) {
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
     const payment = await tx.payment.findUnique({
       where: { id: paymentId },
       select: { id: true, orderId: true, amount: true, status: true },

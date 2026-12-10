@@ -1,3 +1,5 @@
+import { ProductPhoto } from '../components/ProductPhoto';
+import { productImages as readProductImages } from '../lib/productImages';
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -89,20 +91,8 @@ export default function Home() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            let imagesArray: string[] = [];
-            if (item.images) {
-              try {
-                const parsed = typeof item.images === 'string' ? JSON.parse(item.images) : item.images;
-                imagesArray = Array.isArray(parsed) 
-                  ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                  : [];
-              } catch (e) {
-                console.warn('Failed to parse home product images:', e);
-              }
-            }
-            if (imagesArray.length === 0) {
-              imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-            }
+            const imagesArray = readProductImages(item.images).map(image => image.url);
+            if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
             let variants = { colors: [], sizes: [] };
             if (item.variants) {
@@ -364,7 +354,7 @@ export default function Home() {
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-orange text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md flex items-center gap-1">
                     <Flame size={10} className="fill-white" />
                     Trending
@@ -410,7 +400,7 @@ export default function Home() {
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-gold text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md flex items-center gap-1">
                     <Award size={10} className="fill-white" />
                     Best Seller
@@ -486,7 +476,7 @@ export default function Home() {
                   className="bg-white rounded-2xl overflow-hidden p-4 shadow-md flex flex-col justify-between h-full space-y-3.5 relative border border-white/10"
                 >
                   <div className="aspect-square bg-gray-50 rounded-xl overflow-hidden relative">
-                    <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover" />
+                    <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover" />
                     <span className="absolute top-2 left-2 bg-red-600 text-white text-[9px] font-black px-2 py-0.5 rounded">
                       -{p.discount}% OFF
                     </span>
@@ -576,7 +566,7 @@ export default function Home() {
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-navy text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md">
                     New
                   </span>
@@ -619,7 +609,7 @@ export default function Home() {
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-orange/10 text-brand-orange text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md flex items-center gap-1">
                     <Sparkles size={10} className="fill-brand-orange" />
                     AI Pick

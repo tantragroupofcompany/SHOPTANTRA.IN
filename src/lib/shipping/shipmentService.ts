@@ -320,6 +320,7 @@ export async function createShipmentsForOrder(params: {
     const pkg = aggregatePackageMetrics(sellerItems);
     const idempotencyKey = computeIdempotencyKey(order.orderNumber, sellerId, SHIPMENT_PROVIDER);
     const input: CreateShipmentInput = {
+      provider: SHIPMENT_PROVIDER,
       orderId: params.orderId,
       orderNumber: order.orderNumber,
       sellerId,

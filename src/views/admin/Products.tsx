@@ -1,3 +1,4 @@
+import { ProductPhoto } from '../../components/ProductPhoto';
 import React, { useEffect, useState } from 'react';
 import { Search, Eye, CheckCircle, XCircle, Star, Trash2 } from 'lucide-react';
 import Card from '../../components/ui/Card';
@@ -311,9 +312,7 @@ const Products = () => {
                   </td>
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded bg-gray-200 flex items-center justify-center">
-                        <span className="text-xs font-semibold text-gray-600">IMG</span>
-                      </div>
+                      <ProductPhoto src={product.image_url || "/product-unavailable.svg"} alt="" className="w-12 h-12 object-contain" />
                       <div>
                         <p className="font-medium text-gray-900">{product.title}</p>
                         <p className="text-xs text-gray-500">{product.id.slice(0, 8)}...</p>
@@ -399,7 +398,7 @@ const Products = () => {
         {selectedProduct && (
           <div className="space-y-4">
             <div className="w-full h-48 bg-gray-200 rounded-lg flex items-center justify-center mb-4">
-              <span className="text-gray-600">Product Image</span>
+              <ProductPhoto src={selectedProduct.image_url} alt={selectedProduct.title} className="w-full h-full object-contain" />
             </div>
 
             <div>

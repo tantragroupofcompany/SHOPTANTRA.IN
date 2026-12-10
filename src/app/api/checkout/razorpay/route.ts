@@ -1,28 +1,17 @@
 import { NextResponse } from 'next/server';
-import Razorpay from 'razorpay';
+import { isProductPubliclyVisible } from '../../../../lib/productPolicy';
+import { randomUUID } from 'node:crypto';
+import { getRazorpayConfig, resolveServerDiscount } from '../../../../lib/razorpay';
+import { buildSellerBuckets, createPendingRazorpayOrders } from '../../../../lib/razorpayOrderService';
+import { MasterCourierService } from '../../../../lib/masterCourierService';
 import { prisma } from '../../../../lib/prisma';
 import { resolveBuyerId } from '../../../../lib/buyerAuth';
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-function createRazorpayClient() {
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!keyId || !keySecret) {
-    return null;
-  }
-  return {
-    keyId,
-    client: new Razorpay({
-      key_id: keyId,
-      key_secret: keySecret,
-    }),
-  };
-}
-
 export async function POST(request: Request) {
   try {
-    const rzpConfig = createRazorpayClient();
+    const rzpConfig = getRazorpayConfig();
     if (!rzpConfig) {
       return NextResponse.json(
         { error: 'Razorpay payment gateway is not configured on this server.' },
@@ -47,7 +36,10 @@ export async function POST(request: Request) {
     const { ensureSchema } = await import('../../../../lib/dbBootstrap');
     await ensureSchema();
 
-    const { amount, currency = 'INR', orderData } = body;
+    const { currency = 'INR', orderData } = body;
+
+    if (currency !== 'INR') return NextResponse.json({ error: 'Only INR is supported.' }, {status: 400});
+    if (!/^\d{6}$/.test(orderData?.shippingAddress?.pincode ?? '')) return NextResponse.json({error:'Enter a valid delivery pincode.'},{status:400});
 
     // SECURITY: the buyer is the SESSION, never the request body.
     // `orderData.buyerId` is attacker-controlled and used to be passed straight
@@ -57,7 +49,7 @@ export async function POST(request: Request) {
     // fullName/phone overwritten by the user upsert in orderProcessor).
     // resolveBuyerId returns the session user when one exists and only falls
     // back to the guest id for a genuinely anonymous checkout.
-    const buyerId = await resolveBuyerId(request, orderData?.buyerId);
+    const buyerId = await resolveBuyerId(request, undefined);
     if (orderData) orderData.buyerId = buyerId;
 
     // SECURITY: compute the payable amount server-side from the product catalogue.
@@ -72,10 +64,13 @@ export async function POST(request: Request) {
       : [];
     const productMap = new Map(dbProducts.map((p: any) => [p.id, p]));
 
+    const quantities = new Map<string, number>();
+    const items = [];
+    let shippingAmount = 0;
     let subtotal = 0;
     for (const item of orderData.items) {
       const dbProduct = productMap.get(item.productId);
-      if (!dbProduct) {
+      if (!dbProduct || !isProductPubliclyVisible(dbProduct)) {
         return NextResponse.json(
           { error: `Product "${item.title}" was not found in the catalogue.` },
           { status: 400 }
@@ -92,12 +87,17 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-      if (qty > dbProduct.stock) {
+      const cumulative = (quantities.get(dbProduct.id) ?? 0) + qty;
+      quantities.set(dbProduct.id, cumulative);
+      if (cumulative > dbProduct.stock) {
         return NextResponse.json(
           { error: `Insufficient stock for "${dbProduct.title}". Available: ${dbProduct.stock}.` },
           { status: 400 }
         );
       }
+      items.push({productId: dbProduct.id, sellerId: dbProduct.sellerId, title: dbProduct.title, price: dbProduct.price, quantity: qty, category: dbProduct.category});
+      const rates = await MasterCourierService.calculateRates('', orderData.shippingAddress.pincode, (dbProduct.weight || 0.5) * qty, 'PREPAID', 0);
+      shippingAmount += rates[0].rate;
       subtotal += dbProduct.price * qty;
     }
 
@@ -109,44 +109,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const shippingAmount = round2(Number(orderData.shippingAmount) || 0);
-    const taxAmount = round2(Number(orderData.taxAmount) || 0);
-    const discountAmount = round2(Number(orderData.discountAmount) || 0);
-
-    // SECURITY: shipping, tax and discount are all browser-supplied and were
-    // accepted verbatim. A negative shipping/tax value simply reduced the total,
-    // and `discountAmount` was only bounded by the `totalAmount > 0` check below —
-    // so posting `discountAmount: 99999` bought the whole basket for ₹1. These
-    // three must never make the payable amount negative, and a discount may not
-    // exceed the goods value it discounts.
-    if (!Number.isFinite(shippingAmount) || shippingAmount < 0) {
-      return NextResponse.json({ error: 'Invalid shipping charge.' }, { status: 400 });
+    let discount;
+    try {
+      discount = await resolveServerDiscount({couponCode: orderData.couponCode, clientDiscountAmount: orderData.discountAmount, subtotal: computedSubtotal, sellerIds: items.map(i => i.sellerId)});
+    } catch {
+      return NextResponse.json({error:'This coupon cannot be applied.'},{status:400});
     }
-    if (!Number.isFinite(taxAmount) || taxAmount < 0) {
-      return NextResponse.json({ error: 'Invalid tax amount.' }, { status: 400 });
+    const discountAmount = discount.discountAmount;
+    const taxAmount = Math.round((computedSubtotal - discountAmount) * 0.18);
+    if (discountAmount !== orderData.discountAmount || taxAmount !== orderData.taxAmount || shippingAmount !== orderData.shippingAmount) {
+      return NextResponse.json({error:'Your order total changed. Refresh checkout before paying.'},{status:409});
     }
-    if (!Number.isFinite(discountAmount) || discountAmount < 0) {
-      return NextResponse.json({ error: 'Invalid discount amount.' }, { status: 400 });
-    }
-    if (discountAmount > computedSubtotal) {
-      return NextResponse.json(
-        { error: 'Discount cannot exceed the order subtotal.' },
-        { status: 400 }
-      );
-    }
-
     const totalAmount = round2(computedSubtotal + shippingAmount + taxAmount - discountAmount);
 
     if (totalAmount <= 0) {
       return NextResponse.json({ error: 'Invalid amount requested' }, { status: 400 });
     }
 
-    const receipt = `rcpt_${Date.now()}`;
-    const resolvedSellerId =
-      orderData.sellerId && orderData.sellerId !== 'seller_placeholder'
-        ? String(orderData.sellerId)
-        : String(dbProducts[0]?.sellerId || '');
-
+    const receipt = randomUUID();
     // Razorpay accepts amounts in paise (multiply by 100).
     // Keep each note value strictly under Razorpay's 256-char limit so
     // orders.create() never fails on large carts/addresses.
@@ -156,7 +136,6 @@ export async function POST(request: Request) {
       receipt,
       notes: {
         buyerId: String(buyerId).slice(0, 200),
-        sellerId: resolvedSellerId.slice(0, 200),
         subtotal: String(computedSubtotal),
         totalAmount: String(totalAmount),
         itemCount: String(orderData.items.length),
@@ -165,6 +144,11 @@ export async function POST(request: Request) {
 
     const order = await rzpConfig.client.orders.create(options);
 
+    await createPendingRazorpayOrders({
+      buyerId, buyerName: orderData.buyerName, buyerEmail: orderData.buyerEmail, buyerPhone: orderData.buyerPhone,
+      shippingAddress: orderData.shippingAddress, couponCode: discount.couponCode, checkoutGroupId: randomUUID(), razorpayOrderId: order.id,
+      buckets: buildSellerBuckets({items, taxAmount, shippingAmount, discountAmount}),
+    });
     return NextResponse.json({
       success: true,
       keyId: rzpConfig.keyId,
@@ -178,9 +162,9 @@ export async function POST(request: Request) {
       discountAmount,
     });
   } catch (error: any) {
-    console.error('Error creating Razorpay Order:', error);
+    console.error('Error creating Razorpay Order:', error?.code || error?.name);
     return NextResponse.json(
-      { error: error.message || 'Razorpay order creation failed' },
+      { error: 'Razorpay order creation failed. Please try again.' },
       { status: 500 }
     );
   }

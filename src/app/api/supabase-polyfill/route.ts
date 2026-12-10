@@ -1,3 +1,4 @@
+import { productImages as readProductImages } from '../../../lib/productImages';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma';
@@ -586,23 +587,9 @@ export async function POST(request: Request) {
 
         if (table === 'products') {
           // Parse image JSON to output matching product_images schema
-          let productImages: any[] = [];
-          if (row.images) {
-            try {
-              const imgs = JSON.parse(row.images);
-              productImages = imgs.map((img: any) => ({
-                url: img.url,
-                is_primary: img.isPrimary,
-              }));
-            } catch (e) {
-              console.warn('Failed to parse product images JSON:', e);
-            }
-          }
-          if (productImages.length === 0) {
-            productImages = [{ url: '/placeholder.jpg', is_primary: true }];
-          }
+          const productImages = readProductImages(row.images);
 
-          return {
+      return {
             id: row.id,
             seller_id: row.sellerId,
             title: row.title,
@@ -629,6 +616,7 @@ export async function POST(request: Request) {
             is_featured: row.isFeatured ?? false,
             // Derived display field (the model stores the images JSON array).
             image_url: productImages.find((img: any) => img.is_primary)?.url || productImages[0]?.url || null,
+            images: productImages.map(image => image.url),
             product_images: productImages,
           };
         }
@@ -654,6 +642,7 @@ export async function POST(request: Request) {
             quantity: item.quantity,
             total: item.total,
             shipment_id: item.shipmentId,
+            image_url: readProductImages(item.product?.images)[0]?.url ?? null,
             sku: item.product?.sku || 'N/A',
           }));
 

@@ -391,7 +391,6 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
     include: {
       items: true,
       payments: true,
-      buyer: true,
       seller: { include: { pickupAddress: true } },
     },
     orderBy: { createdAt: 'asc' },
@@ -401,25 +400,11 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
     return null; // Caller can fall back to legacy processVerifiedOrder if needed
   }
 
-  // Validate currency & total against authoritative Razorpay paymentEntity when available
-  if (paymentEntity) {
-    const rzpCurrency = String(paymentEntity.currency || '').toUpperCase();
-    if (rzpCurrency && rzpCurrency !== SUPPORTED_CURRENCY) {
-      throw Object.assign(
-        new Error(`Currency mismatch: expected ${SUPPORTED_CURRENCY}, got ${rzpCurrency}`),
-        { status: 400 }
-      );
-    }
-    if (typeof paymentEntity.amount === 'number') {
-      const paidInr = round2(paymentEntity.amount / 100);
-      const expectedTotal = round2(pendingOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0));
-      if (Math.abs(paidInr - expectedTotal) > 0.5) {
-        throw Object.assign(
-          new Error(`Amount mismatch: Razorpay paid ₹${paidInr}, server order total is ₹${expectedTotal}`),
-          { status: 400 }
-        );
-      }
-    }
+  const expectedPaise = pendingOrders.reduce((sum,o) => sum + Math.round(o.totalAmount * 100), 0);
+  if (!paymentEntity || paymentEntity.status !== 'captured' || paymentEntity.id !== razorpayPaymentId ||
+      paymentEntity.order_id !== razorpayOrderId || paymentEntity.currency !== SUPPORTED_CURRENCY ||
+      Number(paymentEntity.amount) !== expectedPaise) {
+    throw new Error('Captured payment does not match the pending order.');
   }
 
   // Fast idempotency check: if all orders in this group are already PAID
@@ -458,34 +443,20 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
     sellerPayout: number;
   }> = [];
 
-  for (let idx = 0; idx < pendingOrders.length; idx++) {
-    const targetOrder = pendingOrders[idx];
-    if (targetOrder.paymentStatus === 'PAID') {
-      confirmedOrders.push(targetOrder);
-      if (targetOrder.payments[0]) confirmedPayments.push(targetOrder.payments[0]);
-      continue;
-    }
-
-    const firstCategory = 'General';
-    const fallbackRate = await resolveFallbackCommissionRate(firstCategory);
-
-    const txResult = await prisma.$transaction(async (tx) => {
+  const fallbackRate = await resolveFallbackCommissionRate('General');
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE "razorpayOrderId" = ${razorpayOrderId} ORDER BY id FOR UPDATE`;
+    for (const targetOrder of pendingOrders) {
       // Re-read inside transaction to guard against concurrent confirm race
       const freshOrder = await tx.order.findUniqueOrThrow({
         where: { id: targetOrder.id },
-        include: { items: true, payments: true, seller: true, buyer: true },
+        include: { items: true, payments: true, seller: true },
       });
 
-      if (freshOrder.paymentStatus === 'PAID') {
-        return {
-          alreadyPaid: true,
-          order: freshOrder,
-          payment: freshOrder.payments[0] || null,
-          seller: freshOrder.seller,
-          commissionRate: 0,
-          commissionAmount: 0,
-          sellerPayout: 0,
-        };
+      if (freshOrder.payments.some(p => p.capturedAt) || freshOrder.paymentStatus === 'PAID') {
+        confirmedOrders.push(freshOrder);
+        if (freshOrder.payments[0]) confirmedPayments.push(freshOrder.payments[0]);
+        continue;
       }
 
       // Fetch products & decrement stock safely
@@ -493,17 +464,14 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
       const dbProducts = productIds.length
         ? await tx.product.findMany({ where: { id: { in: productIds } } })
         : [];
-      const productMap = new Map(dbProducts.map((p) => [p.id, p]));
 
       for (const item of freshOrder.items) {
-        if (!item.productId) continue;
-        const prod = productMap.get(item.productId);
-        if (prod && prod.stock >= item.quantity) {
-          await tx.product.update({
-            where: { id: prod.id },
-            data: { stock: { decrement: item.quantity } },
-          });
-        }
+        if (!item.productId) throw new Error('Ordered product no longer exists.');
+        const changed = await tx.product.updateMany({
+          where: {id:item.productId, stock:{gte:item.quantity}}, data:{stock:{decrement:item.quantity}},
+        });
+        if (!changed.count) throw new Error('Insufficient stock for captured order.');
+
       }
 
       // Mark Order CONFIRMED & PAID
@@ -630,32 +598,11 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
         },
       });
 
-      return {
-        alreadyPaid: false,
-        order,
-        payment,
-        seller: freshOrder.seller,
-        buyer: freshOrder.buyer,
-        commissionRate,
-        commissionAmount,
-        sellerPayout,
-      };
-    });
-
-    confirmedOrders.push(txResult.order);
-    if (txResult.payment) confirmedPayments.push(txResult.payment);
-
-    if (!txResult.alreadyPaid) {
-      postCommitTasks.push({
-        order: txResult.order,
-        payment: txResult.payment,
-        seller: txResult.seller,
-        commissionRate: txResult.commissionRate,
-        commissionAmount: txResult.commissionAmount,
-        sellerPayout: txResult.sellerPayout,
-      });
+      confirmedOrders.push(order);
+      confirmedPayments.push(payment);
+      postCommitTasks.push({order, payment, seller:freshOrder.seller, commissionRate, commissionAmount, sellerPayout});
     }
-  }
+  });
 
   // Post-commit: SellerSettlement, optional Razorpay Route (only if enabled & eligible), Alerts & Auto-Shipment
   for (const task of postCommitTasks) {
@@ -795,8 +742,8 @@ export async function recordRazorpayPaymentAuthorization(params: {
     if (p.status === 'PAID' || p.status === 'REFUNDED' || p.status === 'PARTIALLY_REFUNDED') {
       continue;
     }
-    await prisma.payment.update({
-      where: { id: p.id },
+    await prisma.payment.updateMany({
+      where: { id: p.id, capturedAt:null, status:{in:['PENDING','FAILED','AUTHORIZED']} },
       data: {
         status: 'AUTHORIZED',
         razorpayPaymentId: params.razorpayPaymentId,
@@ -807,8 +754,8 @@ export async function recordRazorpayPaymentAuthorization(params: {
         gatewayLogs: serializeGatewayLogs(params.gatewayLogs),
       },
     });
-    await prisma.order.update({
-      where: { id: p.orderId },
+    await prisma.order.updateMany({
+      where: { id: p.orderId, paymentStatus:{in:['PENDING','FAILED','AUTHORIZED']} },
       data: {
         paymentStatus: 'AUTHORIZED',
         paymentMethod: methodInfo.displayMethod,
@@ -849,8 +796,8 @@ export async function recordRazorpayPaymentFailure(params: {
     if (order.paymentStatus === 'PAID' || order.paymentStatus === 'REFUNDED') {
       continue;
     }
-    await prisma.order.update({
-      where: { id: order.id },
+    await prisma.order.updateMany({
+      where: { id: order.id, paymentStatus:{in:['PENDING','FAILED','AUTHORIZED']} },
       data: {
         paymentStatus: 'FAILED',
         status: 'PENDING', // never confirm a failed order
@@ -859,8 +806,8 @@ export async function recordRazorpayPaymentFailure(params: {
 
     const p = order.payments[0];
     if (p && p.status !== 'PAID') {
-      await prisma.payment.update({
-        where: { id: p.id },
+      await prisma.payment.updateMany({
+        where: { id: p.id, capturedAt:null, status:{in:['PENDING','FAILED','AUTHORIZED']} },
         data: {
           status: 'FAILED',
           razorpayPaymentId: params.razorpayPaymentId ?? p.razorpayPaymentId,

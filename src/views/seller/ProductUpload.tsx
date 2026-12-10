@@ -1,3 +1,4 @@
+import { ProductPhoto } from '../../components/ProductPhoto';
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Upload, X, Plus, CheckCircle } from 'lucide-react';
@@ -150,9 +151,9 @@ const ProductUpload = () => {
           estimatedPackingTime:
             p.estimated_packing_time != null ? String(p.estimated_packing_time) : '24',
         });
-        const raw = (Array.isArray(p.product_images) ? p.product_images : [])
+        const raw: Image[] = (Array.isArray(p.product_images) ? p.product_images : [])
           .filter((im: any) => im && typeof im.url === 'string' && im.url.trim())
-          .map((im: any) => ({ url: im.url as string, isPrimary: Boolean(im.isPrimary) }));
+          .map((im: any) => ({ url: im.url as string, isPrimary: Boolean(im.is_primary ?? im.isPrimary) }));
         if (raw.length) {
           if (!raw.some((im) => im.isPrimary)) raw[0].isPrimary = true;
           setImages(raw);
@@ -208,8 +209,8 @@ const ProductUpload = () => {
       setImageUploadError('Only JPG, PNG and WebP images are allowed.');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setImageUploadError('File size exceeds the 5 MB limit.');
+    if (file.size > 4 * 1024 * 1024) {
+      setImageUploadError('File size exceeds the 4 MiB limit.');
       return;
     }
     setUploadingImage(true);
@@ -263,6 +264,7 @@ const ProductUpload = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingImage || loading) return;
     setLoading(true);
 
     try {
@@ -681,13 +683,13 @@ const ProductUpload = () => {
                 remain for sellers who host images elsewhere. */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Upload a photo (JPG, PNG or WebP, max 5 MB)
+                Upload a photo (JPG, PNG or WebP, max 4 MiB)
               </label>
               <Input
                 type="file"
                 accept="image/jpeg,image/jpg,image/png,image/webp"
                 onChange={handleFileUpload}
-                disabled={uploadingImage}
+                disabled={uploadingImage || images.filter(im => im.url.trim()).length >= 8}
               />
               {uploadingImage && (
                 <p className="mt-1 text-xs text-gray-500">Uploading image…</p>
@@ -700,6 +702,7 @@ const ProductUpload = () => {
             </div>
             {images.map((image, index) => (
               <div key={index} className="flex gap-3 items-end">
+                {image.url && <ProductPhoto src={image.url} alt={`Product photo ${index + 1}`} className="w-16 h-16 object-contain" />}
                 <div className="flex-1">
                   <label className="block text-sm font-medium text-gray-700 mb-1">Image URL {index + 1}</label>
                   <Input
@@ -844,7 +847,7 @@ const ProductUpload = () => {
           </Button>
           <Button
             type="submit"
-            disabled={loading || editLoading}
+            disabled={loading || editLoading || uploadingImage}
             className="gap-2"
           >
             <Upload size={18} />

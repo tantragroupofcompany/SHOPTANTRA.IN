@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useRef, useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CreditCard,
@@ -12,62 +12,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 
-/**
- * Load the official Razorpay Checkout SDK.
- * - Uses the correct official SDK URL: https://checkout.razorpay.com/v1/checkout.js
- * - Prevents duplicate script injection by checking for existing script
- * - Handles loading, loaded, and failed states
- * - Retries once if the SDK becomes available later
- * - Never blocks checkout initialization indefinitely
- */
-function loadRazorpayScript(): Promise<boolean> {
-  if (typeof window === 'undefined') return Promise.resolve(false);
-  if ((window as any).Razorpay) return Promise.resolve(true);
-
-  return new Promise((resolve) => {
-    // Check for already-loaded script
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src*="checkout.razorpay.com/v1/checkout.js"]'
-    );
-
-    if (existing) {
-      // Script already in DOM – wait for it to be ready
-      existing.addEventListener('load', () => resolve(Boolean((window as any).Razorpay)), {
-        once: true,
-      });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      // Give it up to 3 seconds to be ready; after that fall back gracefully
-      setTimeout(() => resolve(Boolean((window as any).Razorpay)), 3000);
-      return;
-    }
-
-    // Create script element with the official Razorpay Checkout SDK URL
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.type = 'text/javascript';
-
-    const onLoad = () => {
-      // Give a tiny moment for the global object to be fully initialised
-      setTimeout(() => resolve(Boolean((window as any).Razorpay)), 50);
-    };
-    const onError = () => resolve(false);
-
-    script.addEventListener('load', onLoad, { once: true });
-    script.addEventListener('error', onError, { once: true });
-
-    // Append to document body
-    document.body.appendChild(script);
-
-    // Fallback: if the browser hasn't fired load/error within 5 seconds,
-    // assume it won't and resolve false so the UI can show a retry option.
-    setTimeout(() => {
-      // If already resolved, skip
-    }, 5000);
-
-    resolve(false); // Start async; the callbacks will resolve the promise later
-  });
-}
+import { loadRazorpayScript } from '../lib/loadRazorpayScript';
 
 /**
  * Graceful fallback image used when a product (or legacy cart item) has no
@@ -113,7 +58,7 @@ function primaryImageOf(product: ProductImageSource | null | undefined): string 
 
 export default function Checkout() {
   const { user, profile } = useAuth();
-  const { cart, couponDiscount, clearCart, addNotification } = useApp();
+  const { cart, couponCode, couponDiscount, clearCart, addNotification } = useApp();
 
   // Address State
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
@@ -275,17 +220,32 @@ export default function Checkout() {
     },
   });
 
+  const [sdkState, setSdkState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [sdkAttempt, setSdkAttempt] = useState(0);
+  useEffect(() => {
+    if (paymentMethod !== 'razorpay') return;
+    let current = true;
+    setSdkState('loading');
+    void loadRazorpayScript().then(ok => { if (current) setSdkState(ok ? 'ready' : 'failed'); });
+    return () => { current = false; };
+  }, [paymentMethod, sdkAttempt]);
+
+  const paymentLock = useRef(false);
   const initiateRazorpayPayment = async () => {
+    if (paymentLock.current || sdkState !== 'ready') return;
+    paymentLock.current = true;
     try {
       setIsProcessing(true);
       setCheckoutError('');
 
       const scriptLoaded = await loadRazorpayScript();
       if (!scriptLoaded || !(window as any).Razorpay) {
+        setSdkState('failed');
         // Show a retry button so the buyer can try again if the SDK failed to load
         setCheckoutError(
           'Razorpay SDK could not be loaded. Please check your connection and try again, or choose Cash on Delivery.'
         );
+        paymentLock.current = false;
         setIsProcessing(false);
         return;
       }
@@ -304,6 +264,7 @@ export default function Checkout() {
             buyerEmail: email.trim() || user?.email || 'customer@shoptantra.in',
             buyerPhone: phone.trim(),
             sellerId: cart[0]?.product?.sellerId || 'seller_placeholder',
+            couponCode,
             subtotal,
             shippingAmount: shippingCharges,
             taxAmount: gstAmount,
@@ -324,7 +285,7 @@ export default function Checkout() {
       if (!res.ok || orderDataResponse.error) {
         throw new Error(orderDataResponse.error || 'Failed to create payment order');
       }
-      const razorpayKeyId = orderDataResponse.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+      const razorpayKeyId = orderDataResponse.keyId;
       if (!razorpayKeyId) {
         throw new Error('Razorpay key is not configured on this deployment.');
       }
@@ -351,30 +312,12 @@ export default function Checkout() {
                 razorpay_order_id: response.razorpay_order_id,
                 razorpay_payment_id: response.razorpay_payment_id,
                 razorpay_signature: response.razorpay_signature,
-                orderData: {
-                  buyerId: profile?.id || user?.id || 'guest_buyer',
-                  buyerName: fullName.trim(),
-                  buyerEmail: email.trim() || user?.email || 'customer@shoptantra.in',
-                  buyerPhone: phone.trim(),
-                  sellerId: cart[0]?.product?.sellerId || 'seller_placeholder',
-                  subtotal,
-                  shippingAmount: shippingCharges,
-                  taxAmount: gstAmount,
-                  discountAmount,
-                  totalAmount: serverTotalAmount,
-                  items: cart.map((item) => ({
-                    productId: item.product.id,
-                    title: item.product.title,
-                    price: item.product.price,
-                    quantity: item.quantity,
-                    category: item.product.category || 'General',
-                  })),
-                  shippingAddress: shippingPayload,
-                },
+
               }),
             });
 
             const verifyResult = await verifyRes.json();
+            paymentLock.current = false;
             setIsProcessing(false);
 
             if (verifyRes.ok && verifyResult.success) {
@@ -412,12 +355,14 @@ export default function Checkout() {
             }
           } catch (err: any) {
             console.error(err);
+            paymentLock.current = false;
             setIsProcessing(false);
             setCheckoutError('Payment verification failed. Please contact support.');
           }
         },
         modal: {
           ondismiss: function () {
+            paymentLock.current = false;
             setIsProcessing(false);
           },
         },
@@ -433,12 +378,12 @@ export default function Checkout() {
 
       const rzp1 = new (window as any).Razorpay(options);
       rzp1.on('payment.failed', function (response: any) {
-        setIsProcessing(false);
         setCheckoutError(`Payment Failed: ${response?.error?.description || 'Transaction declined'}`);
       });
       rzp1.open();
     } catch (err: any) {
       console.error('[checkout] Razorpay initialisation failed:', err?.message || err);
+      paymentLock.current = false;
       setIsProcessing(false);
       // If the SDK wasn't loaded, show the connection message; otherwise show the
       // generic error so as not to mask a real backend/configuration problem.
@@ -994,9 +939,14 @@ export default function Checkout() {
               )}
             </div>
 
+            {paymentMethod === 'razorpay' && sdkState === 'loading' && <p role="status">Loading secure checkout…</p>}
+            {paymentMethod === 'razorpay' && sdkState === 'failed' && <p role="alert">
+              Razorpay could not load. Check your connection or choose Cash on Delivery.{' '}
+              <button type="button" className="underline" onClick={() => setSdkAttempt(n => n + 1)}>Retry loading Razorpay</button>
+            </p>}
             <button
               type="submit"
-              disabled={isProcessing}
+              disabled={isProcessing || (paymentMethod === 'razorpay' && sdkState !== 'ready')}
               className="w-full bg-brand-orange hover:bg-brand-orange-hover disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-1.5 shadow transition-colors text-sm"
             >
               {paymentMethod === 'razorpay'

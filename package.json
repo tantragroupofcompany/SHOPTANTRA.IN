@@ -40,7 +40,8 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-helmet-async": "^3.0.0",
-    "react-router-dom": "^6.30.4"
+    "react-router-dom": "^6.30.4",
+    "sharp": "0.34.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",
