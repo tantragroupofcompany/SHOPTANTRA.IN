@@ -28,7 +28,7 @@ export async function proxy(request: NextRequest) {
       return '';
     }
   })();
-  const imgSrc = `img-src 'self' blob: data: https://images.pexels.com https://images.unsplash.com${supabaseHost ? ` https://${supabaseHost}` : ' https://*.supabase.co https://*.supabase.in'}`;
+  const imgSrc = `img-src 'self' blob: data: https://images.pexels.com https://images.unsplash.com https://m.media-amazon.com/images/${supabaseHost ? ` https://${supabaseHost}` : ' https://*.supabase.co https://*.supabase.in'}`;
   const connectSrc = `connect-src 'self' https://checkout.razorpay.com https://api.razorpay.com${supabaseHost ? ` https://${supabaseHost}` : ' https://*.supabase.co https://*.supabase.in'}`;
   const cspHeader = `
     default-src 'self';

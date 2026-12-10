@@ -1,5 +1,5 @@
 import { ProductPhoto } from '../components/ProductPhoto';
-import { productImages as readProductImages } from '../lib/productImages';
+import { cataloguePhotos } from '../lib/productImages';
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -91,7 +91,7 @@ export default function Home() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            const imagesArray = readProductImages(item.images).map(image => image.url);
+            const imagesArray = cataloguePhotos(item);
             if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
             let variants = { colors: [], sizes: [] };

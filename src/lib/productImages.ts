@@ -1,3 +1,12 @@
+/** Support both generations of the public catalogue response during a rollout. */
+export function cataloguePhotos(row: {product_images?: unknown; images?: unknown; image_url?: unknown; image?: unknown}): string[] {
+  for (const field of [row.product_images, row.images, row.image_url, row.image]) {
+    const photos = productImages(field);
+    if (photos.length) return photos.map(photo => photo.url);
+  }
+  return [];
+}
+
 export function productImages(raw: unknown): {url: string; is_primary: boolean}[] {
   if (typeof raw === 'string' && /^[\s]*[[{"]/.test(raw)) {
     try { raw = JSON.parse(raw); } catch { return []; }

@@ -48,3 +48,29 @@ test('legacy media and explicit primary flags survive catalogue reads', () => {
   assert.deepEqual(productImages('[malformed'), []);
   assert.deepEqual(productImages('/placeholder.jpg'), []);
 });
+
+test('production and preview credentials cannot be interchanged', async () => {
+  const {razorpayEnvironmentMatches} = await import('../src/lib/razorpayMode');
+  const matches = () => razorpayEnvironmentMatches(process.env.RAZORPAY_KEY_ID || '');
+  const keys = ['VERCEL_ENV', 'RAZORPAY_MODE', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'];
+  const previous = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  try {
+    // Deliberately invalid local identifiers; this test never contacts the gateway.
+    Object.assign(process.env, {RAZORPAY_KEY_SECRET:'fixture', RAZORPAY_WEBHOOK_SECRET:'fixture',
+      VERCEL_ENV:'production', RAZORPAY_MODE:'live', RAZORPAY_KEY_ID:'rzp_test_fixture'});
+    assert.equal(matches(), false);
+    process.env.RAZORPAY_KEY_ID = 'rzp_live_fixture';
+    assert.ok(matches());
+    delete process.env.RAZORPAY_WEBHOOK_SECRET;
+    assert.equal(matches(), false);
+    process.env.VERCEL_ENV = 'preview';
+    process.env.RAZORPAY_MODE = 'test';
+    assert.equal(matches(), false);
+    process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture';
+    assert.ok(matches());
+  } finally {
+    for (const [key,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});

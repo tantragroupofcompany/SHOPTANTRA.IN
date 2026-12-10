@@ -156,6 +156,29 @@ export async function authorizePolyfillRequest(
     return { ok: true, body, role: '', isStaff: false, table, action };
   }
 
+  // Public catalogue writes and financial records have dedicated, scoped APIs.
+  // The generic gateway serves only the documented self-service form operations.
+  if (!isStaff && isWrite) {
+    const fields: Record<string, string[]> = {
+      'profiles:update': ['full_name', 'phone', 'avatar_url', 'updated_at'],
+      'profiles_auth:update_auth': ['email', 'password', 'full_name'],
+      'addresses:insert': ['user_id', 'label', 'full_name', 'phone', 'address_line1', 'address_line2', 'city', 'state', 'pincode', 'country', 'is_default'],
+      'addresses:update': ['label', 'full_name', 'phone', 'address_line1', 'address_line2', 'city', 'state', 'pincode', 'country', 'is_default'],
+      'addresses:delete': [],
+      'notifications:update': ['is_read'], 'notifications:delete': [],
+      'support_tickets:insert': ['user_id', 'ticket_number', 'subject', 'category', 'message', 'priority', 'status'],
+    };
+    const allowed = fields[table + ':' + action];
+    const raw = action === 'insert' ? body.insertData : action === 'delete' ? {} : body.updateData;
+    const rows = action === 'insert' && Array.isArray(raw) ? raw : [raw];
+    if (!userId || !allowed || rows.some(row => !row || typeof row !== 'object' ||
+        Object.entries(row).some(([key, value]) => !allowed.includes(key) ||
+          (typeof value === 'object' && value !== null) || (key === 'user_id' && value !== userId)))) {
+      return {ok:false, response:NextResponse.json({error:'This operation is not permitted.'}, {status:403})};
+    }
+    if (action === 'insert') for (const row of rows) row.user_id = userId;
+  }
+
   // 2. A signed-in non-staff user may only touch self-scoped tables. Staff
   //    tables (whole-store/platform rows) are refused for ordinary users --
   //    EXCEPT public catalogue tables (products, sellers, reviews, ...),
@@ -206,7 +229,6 @@ export function enforceOwnership(
     const col = String(f?.column ?? '');
     return (
       col !== ownerColumn &&
-      col !== 'id' &&
       col !== 'user_id' &&
       col !== 'userId' &&
       col !== 'buyer_id' &&

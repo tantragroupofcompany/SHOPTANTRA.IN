@@ -55,6 +55,13 @@ export async function POST(request: Request) {
 
     // If registering as admin, only allow if no other admin exists
     if (uppercaseRole === 'ADMIN') {
+      const ownerEmail = process.env.ADMIN_ACCOUNT_EMAIL?.trim().toLowerCase();
+      const ownerPassword = process.env.ADMIN_ACCOUNT_PASSWORD;
+      if (!ownerEmail || !ownerPassword || email.trim().toLowerCase() !== ownerEmail ||
+          !crypto.timingSafeEqual(crypto.createHash('sha256').update(password).digest(),
+            crypto.createHash('sha256').update(ownerPassword).digest())) {
+        return NextResponse.json({error:'Admin registration is restricted.'}, {status:403});
+      }
       const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
       if (adminCount > 0) {
         return NextResponse.json({ error: 'An administrator account already exists. New admin creation is restricted.' }, { status: 403 });
@@ -98,6 +105,9 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: 'An account with this email address already exists. Please enter your correct password to add the Seller role to your account.' }, { status: 400 });
         }
 
+        if (!['BUYER', 'SELLER'].includes(emailExists.role.toUpperCase())) {
+          return NextResponse.json({error:'Use a separate seller account.'}, {status:403});
+        }
         isUpgradingToSeller = true;
       } else {
         return NextResponse.json({ error: 'An account with this email address already exists. You can log in directly and access both buyer and seller options.' }, { status: 400 });
@@ -133,14 +143,14 @@ export async function POST(request: Request) {
     let otpExpiresAt = null;
     
     if (uppercaseRole === 'SELLER') {
-      unhashedOtp = Math.floor(1000000 + Math.random() * 9000000).toString(); // 7 digits
+      unhashedOtp = crypto.randomInt(1000000, 10000000).toString(); // 7 digits
       hashedOtp = hashPassword(unhashedOtp);
       otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
     }
 
     // 4. Perform database insertions in a transaction
-    let createdSeller: { id: string } | null = null;
-    const result = await prisma.$transaction(async (tx) => {
+    const {result, createdSeller} = await prisma.$transaction(async (tx) => {
+      let createdSeller: {id:string} | null = null;
       let newUser;
       if (isUpgradingToSeller && emailExists) {
         newUser = await tx.user.update({
@@ -188,7 +198,7 @@ export async function POST(request: Request) {
         });
       }
 
-      return newUser;
+      return {result:newUser, createdSeller};
     });
 
     if (uppercaseRole === 'SELLER') {

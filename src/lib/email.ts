@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 
 // Helper to create the SMTP transporter
-const createTransporter = () => {
+export const createTransporter = () => {
   return nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT) || 587,

@@ -1,6 +1,6 @@
 import { ProductPhoto } from '../components/ProductPhoto';
-import { productImages as readProductImages } from '../lib/productImages';
-import { useState, useMemo, useEffect } from 'react';
+import { cataloguePhotos } from '../lib/productImages';
+import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { Heart, Star, ShoppingCart, Share2, Shield, Truck, RotateCcw, AlertTriangle, Check, ArrowRight } from 'lucide-react';
 import { Product } from '../data/products';
@@ -87,6 +87,7 @@ export default function ProductDetail() {
   };
 
   useEffect(() => {
+    let current = true;
     const getProduct = async () => {
       setLoadingProduct(true);
       // Try database query
@@ -107,7 +108,7 @@ export default function ProductDetail() {
 
         if (data && !error) {
           // Parse images
-          const imagesArray = readProductImages(data.images).map(image => image.url);
+          const imagesArray = cataloguePhotos(data);
           if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
           // Parse variants
@@ -148,6 +149,7 @@ export default function ProductDetail() {
           } catch (e) {
             console.warn('Failed to fetch seller store name/logo:', e);
           }
+          if (!current) return;
           setSellerLogo(logoUrl);
 
           const price = Number(data.price);
@@ -173,16 +175,17 @@ export default function ProductDetail() {
             specifications: specifications || {},
             reviews: []
           };
+          setActiveImage(imagesArray[0]);
           setProduct(dbProduct);
           await fetchReviews(dbProduct.id);
         } else {
-          setProduct(null);
+          if (current) setProduct(null);
         }
       } catch (err) {
         console.error('Error fetching product from DB:', err);
-        setProduct(null);
+        if (current) setProduct(null);
       } finally {
-        setLoadingProduct(false);
+        if (current) setLoadingProduct(false);
       }
     };
 
@@ -192,6 +195,7 @@ export default function ProductDetail() {
       setProduct(null);
       setLoadingProduct(false);
     }
+    return () => { current = false; };
   }, [id]);
 
   const fetchReviews = async (productId?: string) => {
@@ -229,18 +233,32 @@ export default function ProductDetail() {
 
   useEffect(() => {
     if (product) {
-      setActiveImage(product.images[0]);
       setSelectedColor(product.variants?.colors?.[0] ?? '');
       setSelectedSize(product.variants?.sizes?.[0] ?? '');
     }
   }, [product]);
 
-  const relatedProducts = useMemo<Product[]>(() => {
-    if (!product) return [];
-    return [];
-  }, [product]);
+  type Related = Pick<Product, 'id' | 'title' | 'price' | 'originalPrice' | 'discount' | 'images'>;
+  const [related, setRelated] = useState<{forId: string; rows: Related[]} | null>(null);
+  useEffect(() => {
+    if (!product || product.id !== id) return;
+    let current = true;
+    void supabase.from('products').select('*').eq('status', 'ACTIVE')
+      .eq('category', product.category).neq('id', product.id).limit(4)
+      .then(({data}) => {
+        if (!current || !Array.isArray(data)) return;
+        setRelated({forId: product.id, rows: data.map(row => {
+          const price = Number(row.price);
+          const originalPrice = Number(row.compare_price) || price;
+          return {id: row.id, title: row.title, price, originalPrice, images: cataloguePhotos(row),
+            discount: originalPrice > price ? Math.round(100 * (1 - price / originalPrice)) : 0};
+        })});
+      });
+    return () => { current = false; };
+  }, [id, product]);
+  const relatedProducts = related && related.forId === id ? related.rows : [];
 
-  if (loadingProduct) {
+  if (loadingProduct || (product && product.id !== id)) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-32 text-center flex flex-col items-center justify-center space-y-4">
         <div className="w-12 h-12 border-4 border-brand-orange border-t-transparent rounded-full animate-spin" />
@@ -675,16 +693,16 @@ export default function ProductDetail() {
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
                   <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                  <div className="absolute top-2 right-2 text-xs font-extrabold bg-brand-orange text-white px-2 py-0.5 rounded">
+                  {p.discount > 0 && <div className="absolute top-2 right-2 text-xs font-extrabold bg-brand-orange text-white px-2 py-0.5 rounded">
                     -{p.discount}%
-                  </div>
+                  </div>}
                 </div>
                 <div className="p-3.5 flex-grow flex flex-col justify-between">
                   <div>
                     <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 line-clamp-2 leading-tight group-hover:text-brand-orange transition-colors">
                       {p.title}
                     </h4>
-                    <span className="text-[10px] text-gray-400 dark:text-gray-500 mt-1 block">{p.seller}</span>
+
                   </div>
                   <div className="mt-3 flex items-baseline justify-between">
                     <span className="text-sm font-extrabold text-brand-navy dark:text-brand-orange">

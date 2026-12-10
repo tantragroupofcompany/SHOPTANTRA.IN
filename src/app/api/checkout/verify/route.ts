@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     // at face value and passed into the order. Any caller could file an order
     // under an arbitrary account. A valid session now always wins.
     if (body.orderData && typeof body.orderData === 'object') {
-      body.orderData.buyerId = await resolveBuyerId(request, body.orderData.buyerId);
+      body.orderData.buyerId = await resolveBuyerId(request, undefined);
     }
 
     // 0. RETIRED GATEWAYS. Cashfree and PhonePe are no longer offered by
@@ -64,7 +64,10 @@ export async function POST(request: Request) {
         orderData: body.orderData,
         method: body.method || body.gateway,
       });
-      return NextResponse.json(result);
+      // Receipts need identifiers only. Never serialize seller banking or wallet rows.
+      const receipt = result.data?.order;
+      return NextResponse.json({success:true, order:{id:receipt?.id, orderNumber:receipt?.orderNumber},
+        payment:{transactionReference:result.data?.payment.transactionReference}, orders:'orders' in result ? result.orders : undefined});
     }
 
     const {
@@ -82,6 +85,7 @@ export async function POST(request: Request) {
     if (entity.status !== 'captured') return NextResponse.json({error:'Payment has not been captured. Check order history before retrying.'},{status:409});
     const result = await confirmRazorpayPayment({razorpayOrderId:razorpay_order_id,razorpayPaymentId:razorpay_payment_id,paymentEntity:entity,source:'VERIFY'});
     if (!result) return NextResponse.json({error:'Payment order not found. Contact support before retrying.'},{status:409});
+    if (result.order.paymentStatus !== 'PAID') return NextResponse.json({error:'Check order history for the current payment status.'},{status:409});
     return NextResponse.json({success:true,order:{id:result.order.id,orderNumber:result.order.orderNumber}});
   } catch (error: any) {
     // Defence in depth: if any nested parse still rejects, report it as a 400

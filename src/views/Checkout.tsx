@@ -1,3 +1,5 @@
+import { checkoutGst, paise, percentOfInr } from '../lib/money';
+import { ProductPhoto } from '../components/ProductPhoto';
 import { useRef, useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -14,47 +16,7 @@ import { useAuth } from '../context/AuthContext';
 
 import { loadRazorpayScript } from '../lib/loadRazorpayScript';
 
-/**
- * Graceful fallback image used when a product (or legacy cart item) has no
- * usable image. It is an inline SVG data URI so it never 404s and never needs
- * a server asset, mirroring the historical "/placeholder.jpg" convention.
- */
-const FALLBACK_PRODUCT_IMAGE =
-  'data:image/svg+xml;utf8,' +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">' +
-      '<rect width="100%" height="100%" fill="#e5e7eb"/>' +
-      '<text x="50%" y="55%" fill="#9ca3af" font-size="14" text-anchor="middle" font-family="sans-serif">SHOPTANTRA</text>' +
-      '</svg>'
-  );
-
-/** Structural shape of a product that can supply an image. */
-interface ProductImageSource {
-  images?: string[] | null;
-  image?: string | null;
-  product_images?: Array<{ url?: string | null } | string | null> | null;
-}
-
-/**
- * Safely resolve the primary image for a product (or legacy cart item).
- * Handles: images = undefined / null / [] / ["url"], singular `image`,
- * and DB-style `product_images` array of objects/strings.
- */
-function primaryImageOf(product: ProductImageSource | null | undefined): string {
-  if (product) {
-    const images = Array.isArray(product.images) ? product.images : [];
-    for (const img of images) {
-      if (typeof img === 'string' && img.trim()) return img;
-    }
-    if (typeof product.image === 'string' && product.image.trim()) return product.image;
-    if (Array.isArray(product.product_images) && product.product_images.length > 0) {
-      const first = product.product_images[0];
-      const url = typeof first === 'string' ? first : first?.url;
-      if (typeof url === 'string' && url.trim()) return url;
-    }
-  }
-  return FALLBACK_PRODUCT_IMAGE;
-}
+import { cataloguePhotos } from '../lib/productImages';
 
 export default function Checkout() {
   const { user, profile } = useAuth();
@@ -135,49 +97,41 @@ export default function Checkout() {
     }, 0);
   }, [cart]);
 
-  const discountAmount = Math.round(subtotal * (couponDiscount / 100));
-  const gstAmount = Math.round((subtotal - discountAmount) * 0.18);
-  const cgst = Math.round(gstAmount / 2);
-  const sgst = Math.round(gstAmount / 2);
-  const grandTotal = subtotal - discountAmount + gstAmount + shippingCharges;
+  const discountAmount = percentOfInr(subtotal, couponDiscount);
+  const gstAmount = checkoutGst(subtotal - discountAmount);
+  const cgst = Math.round(paise(gstAmount) / 2) / 100;
+  const sgst = (paise(gstAmount) - paise(cgst)) / 100;
+  const grandTotal = paise(subtotal - discountAmount + gstAmount + shippingCharges) / 100;
   const [couriers, setCouriers] = useState<any[]>([]);
 
-  const calculateShipping = async () => {
-    if (pincode.length !== 6 || cart.length === 0) return;
-    try {
-      setCheckoutError('');
-      const res = await fetch('/api/shipping/calculate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cartItems: cart.map(item => ({
-            productId: item.product.id,
-            quantity: item.quantity
-          })),
-          deliveryPincode: pincode
-        })
-      });
-      const result = await res.json();
-      if (res.ok && result.success) {
-        setShippingCharges(result.shippingCharge);
-        setCouriers(result.couriers || []);
-      } else {
-        setCheckoutError(result.error || 'Shipping serviceability check failed for this pincode.');
-        setShippingCharges(0);
-        setCouriers([]);
-      }
-    } catch (e) {
-      console.error('Shipping calculation error:', e);
-      setShippingCharges(0);
-      setCouriers([]);
-    }
-  };
-
+  const [quoteReady, setQuoteReady] = useState(false);
   useEffect(() => {
-    if (pincode.length === 6 && cart.length > 0) {
-      calculateShipping();
+    const controller = new AbortController();
+    setQuoteReady(false);
+    setShippingCharges(0);
+    setCouriers([]);
+    if (/^\d{6}$/.test(pincode) && cart.length) {
+      void (async () => {
+        try {
+          const res = await fetch('/api/shipping/calculate', {method:'POST', signal:controller.signal,
+            headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+              cartItems:cart.map(i => ({productId:i.product.id, quantity:i.quantity})),
+              deliveryPincode:pincode, paymentMode:paymentMethod === 'cod' ? 'COD' : 'PREPAID',
+            })});
+          const quote = await res.json();
+          if (!res.ok || !quote.success) throw new Error(quote.error || 'Delivery quote unavailable.');
+          if (controller.signal.aborted) return;
+          setShippingCharges(quote.shippingCharge);
+          setCouriers(quote.couriers);
+          setQuoteReady(true);
+          setCheckoutError('');
+        } catch (err) {
+          if (!controller.signal.aborted) setCheckoutError(err instanceof Error ? err.message : 'Delivery quote unavailable.');
+        }
+      })();
     }
-  }, [pincode, cart, subtotal]);
+    return () => controller.abort();
+  }, [pincode, cart, paymentMethod]);
 
   const buildShippingAddress = () => ({
     fullName: fullName.trim(),
@@ -416,7 +370,7 @@ export default function Checkout() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           gateway: 'COD',
-          transactionReference: `txn_cod_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
+          transactionReference: `txn_cod_${crypto.randomUUID()}`,
           amount: grandTotal,
           method: 'COD',
           orderData: {
@@ -425,6 +379,7 @@ export default function Checkout() {
             buyerEmail: email.trim() || user?.email || 'customer@shoptantra.in',
             buyerPhone: phone.trim(),
             sellerId: cart[0]?.product?.sellerId || 'seller_placeholder',
+            couponCode,
             subtotal,
             shippingAmount: shippingCharges,
             taxAmount: gstAmount,
@@ -513,6 +468,7 @@ export default function Checkout() {
     e.preventDefault();
     setCheckoutError('');
 
+    if (!quoteReady) { setCheckoutError('Enter a delivery pincode to calculate shipping.'); return; }
     if (!address || !city || !deliveryState || !pincode || !phone) {
       setCheckoutError('Please complete all required shipping fields.');
       return;
@@ -526,7 +482,9 @@ export default function Checkout() {
     if (paymentMethod === 'razorpay') {
       initiateRazorpayPayment();
     } else if (paymentMethod === 'cod') {
-      await placeManualOrder();
+      if (paymentLock.current) return;
+      paymentLock.current = true;
+      try { await placeManualOrder(); } finally { paymentLock.current = false; }
     }
   };
 
@@ -826,7 +784,7 @@ export default function Checkout() {
                 payment.
               */}
               {[
-                { id: 'razorpay', label: 'Razorpay (Cards / UPI / NetBanking / Wallets)', desc: 'Secure online payment. Your order is confirmed the moment the gateway verifies it.' },
+                { id: 'razorpay', label: 'Pay online with Razorpay', desc: 'Secure online payment. Your order is confirmed the moment the gateway verifies it.' },
                 { id: 'cod', label: 'Cash On Delivery (COD)', desc: 'Pay with cash upon package receipt.' },
               ].map((method) => (
                 <label
@@ -863,7 +821,7 @@ export default function Checkout() {
               {cart.map((item) => (
                 <div key={item.product.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <img src={primaryImageOf(item.product)} alt={item.product.title} className="w-8 h-8 rounded object-cover flex-shrink-0" />
+                    <ProductPhoto src={cataloguePhotos(item.product)[0]} alt={item.product.title} className="w-8 h-8 rounded object-cover flex-shrink-0" />
                     <span className="font-semibold text-gray-700 dark:text-gray-300 truncate">{item.product.title}</span>
                   </div>
                   <span className="font-bold text-gray-800 dark:text-gray-200 flex-shrink-0">
@@ -889,7 +847,7 @@ export default function Checkout() {
                     <div key={c.code} className="flex justify-between items-center text-xs">
                       <div className="space-y-0.5">
                         <span className="font-bold text-gray-800 dark:text-gray-200">{c.name}</span>
-                        <span className="text-[10px] text-gray-400 block">EDD: {formattedEDD} ({c.expectedDays} Days) • COD Supported</span>
+                        <span className="text-[10px] text-gray-400 block">EDD: {formattedEDD} ({c.expectedDays} Days)</span>
                       </div>
                       <span className="font-semibold text-brand-orange">₹{c.rate}</span>
                     </div>
@@ -919,7 +877,7 @@ export default function Checkout() {
 
               <div className="flex justify-between text-gray-500">
                 <span>Logistic Delivery</span>
-                <span>{shippingCharges === 0 ? 'FREE' : `₹${shippingCharges}`}</span>
+                <span>{!quoteReady ? 'Awaiting quote' : `₹${shippingCharges}`}</span>
               </div>
 
               <div className="border-t border-gray-100 dark:border-brand-navy-light/10 pt-3 flex justify-between items-center text-sm font-extrabold text-gray-900 dark:text-white">
@@ -934,7 +892,7 @@ export default function Checkout() {
                 </p>
               ) : (
                 <p className="text-[10px] text-emerald-700 font-bold bg-emerald-50 dark:bg-emerald-950/20 p-2 rounded-lg leading-tight">
-                  🔒 Pay securely online via Razorpay (UPI, Cards, NetBanking, Wallets). Instant order confirmation.
+                  Razorpay will show the payment methods available for this order.
                 </p>
               )}
             </div>
@@ -946,7 +904,7 @@ export default function Checkout() {
             </p>}
             <button
               type="submit"
-              disabled={isProcessing || (paymentMethod === 'razorpay' && sdkState !== 'ready')}
+              disabled={isProcessing || !quoteReady || (paymentMethod === 'razorpay' && sdkState !== 'ready')}
               className="w-full bg-brand-orange hover:bg-brand-orange-hover disabled:opacity-60 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-1.5 shadow transition-colors text-sm"
             >
               {paymentMethod === 'razorpay'

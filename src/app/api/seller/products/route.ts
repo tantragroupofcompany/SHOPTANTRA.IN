@@ -136,7 +136,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: true, data: formattedProducts });
   } catch (error: any) {
     console.error('Error fetching seller products:', error);
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Product request failed. Please try again.' }, { status: 500 });
   }
 }
 
@@ -275,7 +275,7 @@ export async function POST(request: Request) {
     });
   } catch (error: any) {
     console.error('Error creating seller product:', error);
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Product request failed. Please try again.' }, { status: 500 });
   }
 }
 
@@ -407,7 +407,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({ success: true, data: updatedProduct });
   } catch (error: any) {
     console.error('Error updating seller product:', error);
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Product request failed. Please try again.' }, { status: 500 });
   }
 }
 
@@ -465,6 +465,6 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ success: true, data: deletedProduct });
   } catch (error: any) {
     console.error('Error deleting seller product:', error);
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Product request failed. Please try again.' }, { status: 500 });
   }
 }

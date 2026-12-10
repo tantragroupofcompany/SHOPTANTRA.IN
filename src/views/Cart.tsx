@@ -1,3 +1,4 @@
+import { checkoutGst, paise, percentOfInr } from '../lib/money';
 import { ProductPhoto } from '../components/ProductPhoto';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -54,20 +55,15 @@ export default function Cart() {
     const qty = item?.quantity || 0;
     return acc + (p.price || 0) * qty;
   }, 0);
-  const discountAmount = Math.round(subtotal * (couponDiscount / 100));
+  const discountAmount = percentOfInr(subtotal, couponDiscount);
   const cartItemsCount = cart.reduce((acc, item) => acc + item.quantity, 0);
 
   // Tax (18% GST split: 9% CGST + 9% SGST)
-  const gstRate = 0.18;
-  const gstAmount = Math.round((subtotal - discountAmount) * gstRate);
-  const cgst = Math.round(gstAmount / 2);
-  const sgst = Math.round(gstAmount / 2);
+  const gstAmount = checkoutGst(subtotal - discountAmount);
+  const cgst = Math.round(paise(gstAmount) / 2) / 100;
+  const sgst = (paise(gstAmount) - paise(cgst)) / 100;
 
-  // Shipping (Free above ₹999, else ₹99)
-  const shippingCharges = subtotal > 999 || subtotal === 0 ? 0 : 99;
-   
-  // Grand total
-  const grandTotal = subtotal - discountAmount + gstAmount + shippingCharges;
+  const totalBeforeDelivery = paise(subtotal - discountAmount + gstAmount) / 100;
 
   if (cart.length === 0) {
     return (
@@ -266,17 +262,13 @@ export default function Cart() {
 
               <div className="flex justify-between text-gray-500 dark:text-gray-400">
                 <span>Shipping Fee</span>
-                {shippingCharges === 0 ? (
-                  <span className="text-green-600 font-bold">FREE</span>
-                ) : (
-                  <span className="font-semibold text-gray-800 dark:text-gray-200">₹{shippingCharges}</span>
-                )}
+                <span>Calculated at checkout</span>
               </div>
 
               <div className="border-t border-gray-100 dark:border-brand-navy-light/10 pt-3 flex justify-between items-center text-base font-extrabold text-gray-900 dark:text-white">
-                <span>Total Amount</span>
+                <span>Total before delivery</span>
                 <span className="text-lg text-brand-navy dark:text-brand-orange">
-                  ₹{grandTotal.toLocaleString('en-IN')}
+                  ₹{totalBeforeDelivery.toLocaleString('en-IN')}
                 </span>
               </div>
             </div>

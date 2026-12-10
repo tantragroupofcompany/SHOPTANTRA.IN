@@ -1,3 +1,4 @@
+import { nextOrderNumbers } from './orderNumbers';
 import crypto from 'crypto';
 import { prisma } from './prisma';
 import { sendOrderConfirmationAlert } from './alerts';
@@ -103,32 +104,6 @@ async function ensureBuyerRow(
       role: 'BUYER',
     },
   });
-}
-
-async function generateSequentialOrderNumbers(tx: any, count: number): Promise<string[]> {
-  const currentYear = new Date().getFullYear();
-  const lastOrder = await tx.order.findFirst({
-    where: { orderNumber: { startsWith: `SHP-${currentYear}-` } },
-    orderBy: { createdAt: 'desc' },
-    select: { orderNumber: true },
-  });
-
-  let nextSequence = 1;
-  if (lastOrder?.orderNumber) {
-    const parts = lastOrder.orderNumber.split('-');
-    if (parts.length === 3) {
-      const seq = parseInt(parts[2], 10);
-      if (!Number.isNaN(seq)) {
-        nextSequence = seq + 1;
-      }
-    }
-  }
-
-  const numbers: string[] = [];
-  for (let i = 0; i < count; i++) {
-    numbers.push(`SHP-${currentYear}-${String(nextSequence + i).padStart(6, '0')}`);
-  }
-  return numbers;
 }
 
 /**
@@ -278,7 +253,7 @@ export async function createPendingRazorpayOrders(params: CreatePendingOrdersPar
           buyerPhone: params.buyerPhone,
         });
 
-        const orderNumbers = await generateSequentialOrderNumbers(tx, params.buckets.length);
+        const orderNumbers = await nextOrderNumbers(tx, params.buckets.length);
         const createdOrders = [];
 
         for (let idx = 0; idx < params.buckets.length; idx++) {
@@ -686,12 +661,12 @@ export async function confirmRazorpayPayment(params: ConfirmRazorpayParams) {
       } catch {
         addr = {};
       }
-      sendOrderConfirmationAlert(
-        addr.email || 'customer@shoptantra.in',
+      await sendOrderConfirmationAlert(
+        addr.email || '',
         addr.phone || '9999999999',
         addr.fullName || 'Customer',
         task.order.orderNumber,
-        task.order.totalAmount
+        task.order.totalAmount, 'CAPTURED'
       );
     } catch {
       // non-fatal

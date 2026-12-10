@@ -55,7 +55,7 @@ export async function syncOrderRefundTotalsAndSellerLedger(orderId: string, paym
     });
 
     const totalRefundedOnPayment = round2(Number(processedAgg._sum.amount || 0));
-    const isFullPaymentRefund = totalRefundedOnPayment >= round2(payment.amount) - 0.01 && totalRefundedOnPayment > 0;
+    const isFullPaymentRefund = totalRefundedOnPayment >= round2(payment.amount) && totalRefundedOnPayment > 0;
     const paymentRefundStatus =
       totalRefundedOnPayment <= 0
         ? pendingCount > 0
@@ -87,7 +87,7 @@ export async function syncOrderRefundTotalsAndSellerLedger(orderId: string, paym
     });
 
     const totalRefundedOnOrder = round2(Number(orderRefundAgg._sum.amount || 0));
-    const isFullOrderRefund = totalRefundedOnOrder >= round2(order.totalAmount) - 0.01 && totalRefundedOnOrder > 0;
+    const isFullOrderRefund = totalRefundedOnOrder >= round2(order.totalAmount) && totalRefundedOnOrder > 0;
     const orderRefundStatus =
       totalRefundedOnOrder <= 0
         ? orderPendingCount > 0
@@ -194,20 +194,37 @@ export async function syncRazorpayRefundEntity(params: SyncRefundEntityParams) {
   const amountInr = round2(params.amountPaise / 100);
   const mappedStatus = mapRazorpayRefundStatus(params.status);
 
+  if (!params.razorpayRefundId || !Number.isSafeInteger(params.amountPaise) || params.amountPaise <= 0 ||
+      String(params.currency || 'INR').toUpperCase() !== 'INR') throw new Error('Invalid refund details.');
+
+  // Bind the provider response or first webhook to the already reserved amount.
+  // Both paths can arrive at once. The reservation belongs to one order and payment.
+  const reservationId = params.notes?.shopRefundId;
+  if (typeof reservationId === 'string') {
+    const result = await prisma.refund.updateMany({
+      where:{id:reservationId, orderId:String(params.notes?.orderId || ''), amount:amountInr,
+        OR:[{razorpayRefundId:null},{razorpayRefundId:params.razorpayRefundId}],
+        payment:{razorpayPaymentId:params.razorpayPaymentId || ''}},
+      data:{razorpayRefundId:params.razorpayRefundId},
+    });
+    if (result.count !== 1) throw new Error('Refund reservation does not match the payment.');
+  }
+
   // Locate existing refund by razorpayRefundId first
   const existingRefund = await prisma.refund.findUnique({
     where: { razorpayRefundId: params.razorpayRefundId },
   });
 
   if (existingRefund) {
-    const updated = await prisma.refund.update({
-      where: { id: existingRefund.id },
-      data: {
-        status: mappedStatus,
-        failureReason: params.failureReason ?? existingRefund.failureReason,
-        processedAt: mappedStatus === 'PROCESSED' ? (existingRefund.processedAt ?? new Date()) : existingRefund.processedAt,
-      },
-    });
+    // Razorpay can redeliver older pending events after a terminal update.
+    if (mappedStatus !== 'PENDING') {
+      await prisma.refund.updateMany({
+        where: {id:existingRefund.id, status:{not:'PROCESSED'}},
+        data: {status:mappedStatus, failureReason:params.failureReason ?? null,
+          processedAt:mappedStatus === 'PROCESSED' ? new Date() : null},
+      });
+    }
+    const updated = await prisma.refund.findUniqueOrThrow({where:{id:existingRefund.id}});
     await syncOrderRefundTotalsAndSellerLedger(updated.orderId, updated.paymentId);
     return updated;
   }
@@ -229,7 +246,10 @@ export async function syncRazorpayRefundEntity(params: SyncRefundEntityParams) {
   // Check if notes specify a target orderId (useful for multi-seller orders)
   const noteOrderId = params.notes?.orderId ? String(params.notes.orderId) : null;
   const targetPayment =
-    (noteOrderId && payments.find((p) => p.orderId === noteOrderId)) || payments[0];
+    noteOrderId ? payments.find(p => p.orderId === noteOrderId) : payments.length === 1 ? payments[0] : undefined;
+  if (!targetPayment || amountInr > targetPayment.amount) {
+    throw new Error('Refund requires reconciliation against the correct seller order.');
+  }
 
   const created = await prisma.refund.create({
     data: {
@@ -271,7 +291,7 @@ export async function initiateOrderRefund(params: InitiateRefundParams) {
         where: { gateway: 'RAZORPAY' },
         orderBy: { createdAt: 'desc' },
       },
-      refunds: true,
+
     },
   });
 
@@ -292,46 +312,35 @@ export async function initiateOrderRefund(params: InitiateRefundParams) {
     );
   }
 
-  const committedRefundSum = round2(
-    order.refunds
-      .filter((r) => r.status === 'PROCESSED' || r.status === 'PENDING')
-      .reduce((acc, r) => acc + Number(r.amount || 0), 0)
-  );
-
-  const maxRefundable = round2(capturedPayment.amount - committedRefundSum);
-  if (maxRefundable <= 0) {
-    throw Object.assign(new Error('This payment has already been fully refunded.'), { status: 400 });
-  }
-
-  const requestedAmount =
-    params.amount !== undefined && params.amount !== null
-      ? round2(Number(params.amount))
-      : maxRefundable;
-
-  if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
-    throw Object.assign(new Error('Refund amount must be greater than zero.'), { status: 400 });
-  }
-
-  if (requestedAmount > maxRefundable + 0.01) {
-    throw Object.assign(
-      new Error(`Refund amount ₹${requestedAmount} exceeds remaining refundable amount ₹${maxRefundable}.`),
-      { status: 400 }
-    );
-  }
-
   const speed = params.speed === 'optimum' ? 'optimum' : 'normal';
   const reason = (params.reason || 'Admin initiated refund').slice(0, 200);
-
-  const rzpRefund: any = await rzpConfig.client.payments.refund(capturedPayment.razorpayPaymentId, {
-    amount: Math.round(requestedAmount * 100),
-    speed,
-    notes: {
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-      reason,
-      initiatedBy: params.initiatedBy.slice(0, 100),
-    },
+  const reservation = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${order.id} FOR UPDATE`;
+    const reserved = await tx.refund.aggregate({where:{orderId:order.id,status:{in:['PROCESSED','PENDING']}},_sum:{amount:true}});
+    const remaining = round2(capturedPayment.amount - (reserved._sum.amount || 0));
+    const amount = params.amount == null ? remaining : round2(params.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
+      throw Object.assign(new Error('Amount exceeds the remaining refundable balance or is invalid.'), {status:400});
+    }
+    return tx.refund.create({data:{orderId:order.id,paymentId:capturedPayment.id,amount,status:'PENDING',speed,
+      reason, initiatedBy:params.initiatedBy}});
   });
+  const requestedAmount = reservation.amount;
+  let rzpRefund;
+  try {
+    rzpRefund = await rzpConfig.client.payments.refund(capturedPayment.razorpayPaymentId, {
+      amount: Math.round(requestedAmount * 100), speed,
+      notes:{orderId:order.id, orderNumber:order.orderNumber, reason,
+        shopRefundId:reservation.id, initiatedBy:params.initiatedBy.slice(0, 100)},
+    });
+  } catch (err: any) {
+    // On an ambiguous network outcome, hold the amount until reconciliation.
+    // Only a definitive rejection releases it for another request.
+    const rejected = [400, 401, 403, 404, 422].includes(Number(err?.statusCode));
+    await prisma.refund.updateMany({where:{id:reservation.id,status:'PENDING',razorpayRefundId:null},
+      data:{status:rejected ? 'FAILED' : 'PENDING', failureReason:rejected ? 'Provider rejected refund' : 'Awaiting provider reconciliation'}});
+    throw Object.assign(new Error(rejected ? 'Refund was rejected by the provider.' : 'Refund outcome is pending reconciliation.'), {status:502});
+  }
 
   const savedRefund = await syncRazorpayRefundEntity({
     razorpayRefundId: rzpRefund.id,
@@ -346,6 +355,7 @@ export async function initiateOrderRefund(params: InitiateRefundParams) {
       orderNumber: order.orderNumber,
       reason,
       initiatedBy: params.initiatedBy,
+      shopRefundId: reservation.id,
     },
     initiatedBy: params.initiatedBy,
   });

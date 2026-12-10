@@ -6,7 +6,7 @@ import {
   recordRazorpayPaymentFailure,
 } from '../../../../lib/razorpayOrderService';
 import { syncRazorpayRefundEntity } from '../../../../lib/refundService';
-import { verifyRazorpayWebhookSignature } from '../../../../lib/razorpay';
+import { getRazorpayConfig, getRazorpayWebhookSecret, verifyRazorpayWebhookSignature } from '../../../../lib/razorpay';
 
 function extractPaymentEntity(payload: any): any | null {
   return payload?.payload?.payment?.entity || null;
@@ -35,8 +35,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Signature header missing' }, { status: 400 });
     }
 
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-    if (!secret) {
+    const secret = getRazorpayWebhookSecret();
+    if (!secret || !getRazorpayConfig()) {
       return NextResponse.json({ error: 'Webhook verification failed: missing configuration' }, { status: 500 });
     }
 
@@ -157,7 +157,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, message: `Event ${event} ignored` });
     } catch (dispatchError: any) {
       if (eventId) { await markWebhookEvent(eventId, 'FAILED', dispatchError?.message || 'Dispatch error'); }
-      console.error(`Error dispatching webhook event ${event}:`, dispatchError);
+      console.error(`Error dispatching webhook event ${event}:`, dispatchError?.name);
       return NextResponse.json({ error: 'Event processing failed' }, { status: 500 });
     }
   } catch (error: any) {

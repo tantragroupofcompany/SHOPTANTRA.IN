@@ -1,5 +1,5 @@
 import { ProductPhoto } from '../components/ProductPhoto';
-import { productImages as readProductImages } from '../lib/productImages';
+import { cataloguePhotos } from '../lib/productImages';
 import { useState, useMemo, useEffect } from 'react';
 import { Heart, Star, Search, ChevronDown, Sparkles } from 'lucide-react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
@@ -34,7 +34,7 @@ export default function ProductsPage() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            const imagesArray = readProductImages(item.images).map(image => image.url);
+            const imagesArray = cataloguePhotos(item);
             if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
             let variants = { colors: [], sizes: [] };

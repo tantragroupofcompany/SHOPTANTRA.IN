@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     if (guard instanceof NextResponse) return guard;
 
     const body = await request.json();
-    const { orderId, amount, reason, speed, initiatedBy } = body;
+    const { orderId, amount, reason, speed } = body;
 
     if (!orderId) {
       return NextResponse.json({ error: 'orderId is required' }, { status: 400 });
@@ -82,10 +82,10 @@ export async function POST(request: Request) {
       amount: amount !== undefined ? Number(amount) : undefined,
       reason: reason || 'Admin initiated refund',
       speed: speed === 'optimum' ? 'optimum' : 'normal',
-      initiatedBy: initiatedBy || 'ADMIN_API',
+      initiatedBy: guard.userId || guard.role,
     });
 
-    return NextResponse.json({ success: true, ...result });
+    return NextResponse.json(result);
   } catch (error: any) {
     console.error('Error initiating refund:', error);
     const status = error?.status || 500;

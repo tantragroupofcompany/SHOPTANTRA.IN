@@ -1,3 +1,5 @@
+import { percentOfInr } from './money';
+import { razorpayEnvironmentMatches } from './razorpayMode';
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { prisma } from './prisma';
@@ -29,8 +31,7 @@ export interface RazorpayClientConfig {
 export function getRazorpayConfig(): RazorpayClientConfig | null {
   const keyId = String(process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
-  const testOnly = process.env.VERCEL_ENV === 'preview' || process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development';
-  if (!keyId || !keySecret || (testOnly && !keyId.startsWith('rzp_test_'))) {
+  if (!razorpayEnvironmentMatches(keyId) || !keySecret) {
     return null;
   }
   return {
@@ -219,12 +220,12 @@ export async function resolveServerDiscount(params: {
       if (subtotal < Number(dbCoupon.minSpend || 0)) {
         throw new Error(`Coupon "${normalizedCode}" requires a minimum spend of ₹${dbCoupon.minSpend}.`);
       }
-      if (dbCoupon.sellerId && sellerIds.length > 0 && !sellerIds.includes(dbCoupon.sellerId)) {
+      if (dbCoupon.sellerId && sellerIds.length > 0 && sellerIds.some(id => id !== dbCoupon.sellerId)) {
         throw new Error(`Coupon "${normalizedCode}" does not apply to items in your cart.`);
       }
       const computed =
         String(dbCoupon.discountType).toLowerCase() === 'percentage'
-          ? Math.round(subtotal * (Number(dbCoupon.discountValue) / 100))
+          ? percentOfInr(subtotal, Number(dbCoupon.discountValue))
           : round2(Math.min(subtotal, Number(dbCoupon.discountValue)));
       return { couponCode: normalizedCode, discountAmount: Math.min(subtotal, Math.max(0, computed)) };
     }
@@ -236,7 +237,7 @@ export async function resolveServerDiscount(params: {
   // 2. Fallback to built-in platform promo codes (matches AppContext.tsx)
   const promoPct = PLATFORM_PROMO_PERCENTS[normalizedCode];
   if (promoPct) {
-    const computed = Math.round(subtotal * (promoPct / 100));
+    const computed = percentOfInr(subtotal, promoPct);
     return { couponCode: normalizedCode, discountAmount: Math.min(subtotal, Math.max(0, computed)) };
   }
 

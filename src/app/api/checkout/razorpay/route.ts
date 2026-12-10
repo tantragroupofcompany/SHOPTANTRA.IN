@@ -1,3 +1,4 @@
+import { checkoutGst } from '../../../../lib/money';
 import { NextResponse } from 'next/server';
 import { isProductPubliclyVisible } from '../../../../lib/productPolicy';
 import { randomUUID } from 'node:crypto';
@@ -116,7 +117,7 @@ export async function POST(request: Request) {
       return NextResponse.json({error:'This coupon cannot be applied.'},{status:400});
     }
     const discountAmount = discount.discountAmount;
-    const taxAmount = Math.round((computedSubtotal - discountAmount) * 0.18);
+    const taxAmount = checkoutGst(computedSubtotal - discountAmount);
     if (discountAmount !== orderData.discountAmount || taxAmount !== orderData.taxAmount || shippingAmount !== orderData.shippingAmount) {
       return NextResponse.json({error:'Your order total changed. Refresh checkout before paying.'},{status:409});
     }

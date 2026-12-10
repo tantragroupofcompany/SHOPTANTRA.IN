@@ -419,6 +419,18 @@ export async function POST(request: Request) {
     }
     const scopedFilters = owned.filters;
 
+    const scalar = (v: unknown) => v === null || ['string','number','boolean'].includes(typeof v);
+    if (!Array.isArray(scopedFilters) || scopedFilters.some(f => !f || typeof f.column !== 'string' ||
+        !['eq','neq','in','like'].includes(f.operator) || (f.operator === 'in'
+          ? !Array.isArray(f.value) || !f.value.every(scalar) : !scalar(f.value)))) {
+      return NextResponse.json({error:'Unsupported query filter.'}, {status:400});
+    }
+    const publicSellerColumns = ['id', 'store_name', 'status', 'city', 'state', 'business_type', 'rating', 'created_at'];
+    if (table === 'sellers' && !auth.isStaff &&
+        (scopedFilters.some(f => !publicSellerColumns.includes(f.column)) ||
+          (orderColumn && !publicSellerColumns.includes(orderColumn)))) {
+      return NextResponse.json({error: 'Unsupported store filter.'}, {status:400});
+    }
     const where: any = {};
     for (const filter of scopedFilters) {
       // The browser sends Supabase column names; translate them to the Prisma
@@ -491,10 +503,19 @@ export async function POST(request: Request) {
 
     if (action === 'select') {
       const options: any = { where };
+      if (table === 'reviews' && !auth.isStaff) {
+        options.where = {AND:[where, {status:{equals:'approved', mode:'insensitive'}}]};
+      }
+      if (table === 'products' && !auth.isStaff) {
+        options.where = {AND: [where, {status: {equals: 'ACTIVE', mode: 'insensitive'},
+          OR: [{approvalStatus:null}, {approvalStatus:''}, {approvalStatus:{equals:'APPROVED', mode:'insensitive'}}]}]};
+      }
 
       // Handle relations and joins requested by select query string
       if (table === 'sellers') {
-        options.include = { pickupAddress: true };
+        if (auth.isStaff) options.include = { pickupAddress: true };
+        else options.select = {id:true, storeName:true, storeDescription:true, logoUrl:true, bannerUrl:true,
+          businessType:true, city:true, state:true, status:true, createdAt:true, updatedAt:true};
       } else if (table === 'reviews') {
         options.include = { product: true, user: true };
       } else if (table === 'subscriptions') {
@@ -564,19 +585,21 @@ export async function POST(request: Request) {
             user_id: row.userId,
             store_name: row.storeName,
             store_description: row.storeDescription,
-            gst_number: row.gstNumber,
-            pan_number: row.panNumber,
-            bank_account_number: row.bankAccountNo,
-            bank_ifsc: row.bankIfsc,
-            bank_account_name: row.bankAccountName,
+            ...(auth.isStaff ? {
+              gst_number: row.gstNumber,
+              pan_number: row.panNumber,
+              bank_account_number: row.bankAccountNo,
+              bank_ifsc: row.bankIfsc,
+              bank_account_name: row.bankAccountName,
+              address: row.pickupAddress?.addressLine1 || '',
+              pincode: row.pickupAddress?.pincode || row.pincode || '',
+              commission_rate: row.commissionRate,
+            } : {}),
             store_logo_url: row.logoUrl,
             store_banner_url: row.bannerUrl,
             business_type: row.businessType,
-            address: row.pickupAddress?.addressLine1 || '',
             city: row.pickupAddress?.city || row.city || '',
             state: row.pickupAddress?.state || row.state || '',
-            pincode: row.pickupAddress?.pincode || row.pincode || '',
-            commission_rate: row.commissionRate,
             // A row written before defaults existed must not blank the whole
             // vendor list through a null dereference.
             status: (row.status || 'PENDING').toLowerCase(),
@@ -589,7 +612,7 @@ export async function POST(request: Request) {
           // Parse image JSON to output matching product_images schema
           const productImages = readProductImages(row.images);
 
-      return {
+          return {
             id: row.id,
             seller_id: row.sellerId,
             title: row.title,
