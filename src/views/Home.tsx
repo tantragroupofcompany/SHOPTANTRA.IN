@@ -2,7 +2,7 @@ import { ProductImage } from '../components/ProductImage';
 import { productImages } from '../lib/productImages';
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Smartphone, Heart, ChevronDown, Mail, Phone, MapPin, ShieldCheck, Send, Check } from 'lucide-react';
+import { ArrowRight, Heart, ChevronDown, Mail, Phone, MapPin, ShieldCheck, Send, Check } from 'lucide-react';
 import { ProductPeek } from '../components/ProductPeek';
 import { MarketplaceCover } from '../components/MarketplaceCover';
 import { mockProducts, CATEGORIES_LIST, Product } from '../data/products';
@@ -220,44 +220,6 @@ export default function Home() {
       </section>
       {dbProducts.some(p => featured.has(p.id) && p.seller) && <section className="max-w-7xl mx-auto px-6 py-8 dark:text-white"><h2 className="font-bold text-2xl">Featured stores</h2><div className="flex flex-wrap gap-4 mt-4">{Array.from(new Map(dbProducts.filter(p => featured.has(p.id) && p.seller).map(p => [p.sellerId, p.seller]))).map(([id, name]) => <Link className="rounded-full border px-4 py-2" key={id} to={`/store/${id}`}>{name}</Link>)}</div></section>}
       <section className="bg-brand-navy text-white py-10 px-6 text-center"><ShieldCheck className="mx-auto mb-2"/><h2 className="text-2xl font-bold">Shop with confidence</h2><p className="my-3">Know how delivery, returns and order updates work before you buy.</p><div className="flex flex-wrap justify-center gap-5 underline"><Link to="/shipping-policy">Delivery information</Link><Link to="/refund-policy">Return policy</Link><Link to="/tracking">Track an order</Link></div></section>
-
-      {/* 10. DOWNLOAD MOBILE APP SECTION */}
-      <section className="py-14 bg-white dark:bg-brand-navy-dark">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="bg-gradient-to-r from-brand-navy to-brand-navy-light rounded-3xl text-white p-8 md:p-14 overflow-hidden relative shadow-xl">
-            <div className="max-w-md space-y-5 z-10 relative">
-              <span className="bg-brand-orange text-white text-[9px] font-black uppercase px-2.5 py-1 rounded-md">Unified App Ecosystem</span>
-              <h3 className="text-2xl sm:text-4xl font-extrabold leading-tight">Take SHOPTANTRA with you everywhere</h3>
-              <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                Download the customer shopping app or log in to the seller dashboard to manage listings. Fully compatible with Android & iOS.
-              </p>
-              
-              <div className="flex flex-wrap gap-3 pt-2">
-                <Link
-                  to="/mobile-preview"
-                  className="bg-brand-orange hover:bg-brand-orange-hover text-white font-bold py-2.5 px-5 rounded-lg text-xs flex items-center gap-1.5 shadow"
-                >
-                  <Smartphone size={16} />
-                  Launch Interactive Simulator
-                </Link>
-              </div>
-            </div>
-
-            {/* Visual design element representing mobile apps */}
-            <div className="absolute right-0 bottom-0 top-0 w-1/2 hidden md:flex items-end justify-center pointer-events-none opacity-20 lg:opacity-100">
-              <div className="w-52 h-64 bg-white/10 border-4 border-white/20 rounded-t-3xl p-2.5 transform translate-y-8 translate-x-4 rotate-12 flex flex-col justify-between">
-                <div className="w-20 h-3 bg-white/25 rounded-full mx-auto" />
-                <div className="flex-grow bg-brand-navy rounded-xl mt-3 flex items-center justify-center font-bold text-xs text-white">Customer App</div>
-              </div>
-              <div className="w-52 h-72 bg-white/15 border-4 border-white/30 rounded-t-3xl p-2.5 transform translate-y-12 -translate-x-4 -rotate-6 flex flex-col justify-between">
-                <div className="w-20 h-3 bg-white/25 rounded-full mx-auto" />
-                <div className="flex-grow bg-brand-navy rounded-xl mt-3 flex items-center justify-center font-bold text-xs text-white">Seller App</div>
-              </div>
-            </div>
-
-          </div>
-        </div>
-      </section>
 
       {/* 11. NEWSLETTER SUBSCRIPTION (FOOTER INCLUDED, BUT ADD PROMO BLOCK HERE) */}
       <section className="py-12 bg-gray-50/50 dark:bg-brand-navy/10 border-t border-b border-gray-150/40 dark:border-brand-navy-light/10">

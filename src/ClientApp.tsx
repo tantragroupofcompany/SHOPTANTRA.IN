@@ -23,7 +23,6 @@ import NotFound from './views/NotFound';
 import ProductDetail from './views/ProductDetail';
 import Cart from './views/Cart';
 import Checkout from './views/Checkout';
-import MobilePreview from './views/MobilePreview';
 import Careers from './views/Careers';
 import Blog from './views/Blog';
 import RefundPolicy from './views/RefundPolicy';
@@ -34,7 +33,6 @@ import Introduction from './views/Introduction';
 import Categories from './views/Categories';
 import Deals from './views/Deals';
 import Tracking from './views/Tracking';
-import DownloadApp from './views/DownloadApp';
 
 // Auth pages
 import Login from './views/auth/Login';
@@ -142,7 +140,6 @@ export default function ClientApp() {
               <Route path="product/:id" element={<ProductDetail />} />
               <Route path="cart" element={<Cart />} />
               <Route path="checkout" element={<Checkout />} />
-              <Route path="mobile-preview" element={<MobilePreview />} />
               <Route path="careers" element={<Careers />} />
               <Route path="blog" element={<Blog />} />
               <Route path="refund-policy" element={<RefundPolicy />} />
@@ -154,7 +151,6 @@ export default function ClientApp() {
               <Route path="deals" element={<Deals />} />
               <Route path="tracking" element={<Tracking />} />
             </Route>
-            <Route path="download-app" element={<DownloadApp />} />
 
             {/* Auth routes */}
             <Route path="login" element={<Login />} />

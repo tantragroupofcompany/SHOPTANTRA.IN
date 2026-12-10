@@ -51,8 +51,5 @@ The Android app will:
 
 ## Notes
 
-- A production-signed APK is published on the SHOPTANTRA "Download App" page
-  (`https://shoptantra.in/download-app`). Rebuild that APK after each production
-  deploy so it tracks the latest web version.
 - `twa-manifest.json` below can be regenerated with
   `npx bubblewrap init --manifest https://shoptantra.in/manifest.json`.

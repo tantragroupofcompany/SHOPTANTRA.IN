@@ -15,6 +15,13 @@ const nextConfig = {
       { protocol: 'https', hostname: '*.supabase.in' },
     ],
   },
+  async redirects() {
+    return [
+      { source: '/mobile-preview', destination: '/', permanent: true },
+      { source: '/download-app', destination: '/', permanent: true },
+      { source: '/downloads/SHOPTANTRA.apk', destination: '/', permanent: true },
+    ];
+  },
   async headers() {
     return [
       {
