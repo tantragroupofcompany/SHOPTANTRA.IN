@@ -11,6 +11,7 @@
  * Access is still gated by FounderGuard (client) AND by `requireRole` on the API
  * (server), so hiding the UI is never the control.
  */
+import DeoDapControl from './DeoDapControl';
 import { useNavigate } from 'react-router-dom';
 import {
   Users, Package, ShoppingCart, IndianRupee, Building2, CreditCard,
@@ -35,6 +36,7 @@ export default function FounderDashboard() {
     >
       {(d: any) => (
         <>
+          <DeoDapControl />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <MetricCard icon={Users} label="Users" value={formatCount(d.totalUsers)} sub={`${formatCount(d.buyers.total)} buyers`} detailKey="users" />
             <MetricCard icon={Package} label="Products" value={formatCount(d.marketplace.totalProducts)} sub={`${formatCount(d.marketplace.pendingProducts)} pending`} detailKey="products" />

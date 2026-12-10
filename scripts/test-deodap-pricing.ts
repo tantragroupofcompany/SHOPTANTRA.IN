@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {quote} from './deodap-pricing';
+const global={shipping:10,packaging:10,tax:0,gatewayBps:200,fixedProfit:0,markupBps:1000,minimumPrice:0,minimumProfit:10};
+const policy={global,categories:{kitchen:{minimumProfit:50}},skus:{premium:{minimumPrice:550}}};
+assert.deepEqual(quote(policy,'normal','other',400,500),{status:'QUOTED',pricePaise:472,profitPaise:42});
+assert.deepEqual(quote(policy,'normal','kitchen',400,500),{status:'QUOTED',pricePaise:480,profitPaise:50});
+assert.equal(quote(policy,'premium','kitchen',400,500).status,'PAUSED');
+assert.equal(quote(policy,'premium','kitchen',400,600).pricePaise,550);
+assert.equal(quote(policy,'normal','kitchen',480,500).status,'PAUSED');
+assert.throws(()=>quote({global:{...global,gatewayBps:10000}},'sku','category',400,500));
+assert.throws(()=>quote({global:{...global,tax:-1}},'sku','category',400,500));
+console.log('Seven pricing assertions passed.');

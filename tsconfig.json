@@ -37,6 +37,9 @@
     "src/lib/executiveDashboard.ts",
     "src/lib/useExecutiveDashboard.ts",
     "src/lib/corporateAuth.ts",
-    "src/app/api/corporate"
+    "src/app/api/corporate",
+    "src/app/api/founder/deodap",
+    "scripts/deodap-import.ts",
+    "scripts/test-deodap-pricing.ts"
   ]
 }

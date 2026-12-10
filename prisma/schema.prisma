@@ -36,6 +36,7 @@ model DownloadAnalytics {
 }
 
 model Seller {
+  deoDapImports     DeoDapImport[]
   id                String          @id @default(uuid())
   userId            String          @unique
   user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -670,4 +671,35 @@ model AuditLog {
 
   @@index([operation, model])
   @@index([createdAt])
+}
+// Private snapshots; rows do not become purchasable marketplace products.
+model DeoDapImport {
+  id String @id @default(uuid())
+  digest String
+  authorizationRef String
+  sellerId String
+  seller Seller @relation(fields: [sellerId], references: [id])
+  expectedProducts Int
+  expectedSkus Int
+  processed Int @default(0)
+  failed Int @default(0)
+  status String @default("READY")
+  reason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  rows DeoDapRow[]
+  @@unique([sellerId, digest, expectedProducts, expectedSkus, authorizationRef])
+}
+
+model DeoDapRow {
+  importId String
+  job DeoDapImport @relation(fields: [importId], references: [id])
+  number Int
+  sku String?
+  productKey String?
+  data Json?
+  error String?
+  @@id([importId, number])
+  @@unique([importId, sku])
+  @@index([importId, productKey])
 }
