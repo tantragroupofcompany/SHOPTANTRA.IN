@@ -67,7 +67,7 @@ export function Footer() {
   };
 
   return (
-    <footer className="bg-brand-navy text-white dark:bg-brand-navy-dark border-t border-brand-navy-light/10 transition-colors duration-300">
+    <footer className="site-footer bg-brand-navy text-white dark:bg-brand-navy-dark border-t border-brand-navy-light/10 transition-colors duration-300">
       
       {/* Newsletter Section */}
       <div className="border-b border-white/10 dark:border-brand-navy-light/10">
@@ -118,7 +118,7 @@ export function Footer() {
           
           {/* Brand Info & Socials */}
           <div className="space-y-3">
-            <img src="/SHOPTANTRA.png" alt="SHOPTANTRA" className="h-12 w-auto object-contain" />
+            <div className="site-wordmark footer-wordmark">SHOP<span>TANTRA</span><small>THE MARKETPLACE</small></div>
             <p className="text-gray-300 text-xs leading-relaxed">
               SHOPTANTRA (shoptantra.in) is India's premium multi-vendor marketplace, connecting authentic local brands and sellers with buyers nationwide. 
             </p>
