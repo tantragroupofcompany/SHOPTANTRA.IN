@@ -93,7 +93,7 @@ const Notifications = () => {
     const iconProps = 'w-5 h-5';
     const baseClass = 'flex-shrink-0';
 
-    const iconMap: Record<string, JSX.Element> = {
+    const iconMap: Record<string, React.JSX.Element> = {
       info: <AlertCircle className={`${iconProps} text-blue-500`} />,
       success: <CheckCircle className={`${iconProps} text-green-500`} />,
       warning: <AlertCircle className={`${iconProps} text-yellow-500`} />,

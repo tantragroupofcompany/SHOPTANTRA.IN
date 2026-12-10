@@ -1,3 +1,5 @@
+import sharp from 'sharp';
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { requireSellerScope } from '../../../../lib/sellerAuth';
@@ -17,7 +19,7 @@ import { requireSellerScope } from '../../../../lib/sellerAuth';
  *   - Path: the storage key is generated SERVER-SIDE under the authorised
  *     seller's folder, so a caller can never supply a path or overwrite another
  *     seller's files.
- *   - Content: JPEG / PNG / WebP only, magic-byte verified, <= 5 MB.
+ *   - Content: JPEG / PNG / WebP only, magic-byte verified, <= 4 MiB.
  *   - Storage: Supabase Storage bucket `product-images` (created public on first
  *     use — product photos are public storefront assets). Missing configuration
  *     is reported honestly as 503, never as a fake URL.
@@ -41,7 +43,7 @@ const ALLOWED_TYPES: Record<string, 'jpeg' | 'png' | 'webp'> = {
   'image/webp': 'webp',
 };
 
-const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
+const MAX_SIZE = 4 * 1024 * 1024; // 4 MiB
 
 /** Verify the file's magic bytes match the declared MIME type. */
 function matchesMagicBytes(buffer: Buffer, type: 'jpeg' | 'png' | 'webp'): boolean {
@@ -79,7 +81,7 @@ export async function POST(request: Request) {
     }
     if (upload.size > MAX_SIZE) {
       return NextResponse.json(
-        { error: 'File size exceeds the 5 MB limit.' },
+        { error: 'File size exceeds the 4 MiB limit.' },
         { status: 400 }
       );
     }
@@ -112,21 +114,33 @@ export async function POST(request: Request) {
       );
     }
 
+    // Decode and re-encode so truncated files, oversized rasters and trailing
+    // non-image data cannot be published. Sharp strips source metadata.
+    let photo: Buffer;
     try {
-      const { data: buckets } = await supabaseAdmin.storage.listBuckets();
-      if (!buckets?.some((b) => b.name === 'product-images')) {
-        await supabaseAdmin.storage.createBucket('product-images', { public: true });
-      }
-    } catch (e) {
-      console.warn('[upload-product-image] bucket check warning:', e);
+      const decoder = sharp(buffer, {limitInputPixels: 24000000, failOn:'warning'});
+      if ((await decoder.metadata()).format !== kind) throw new Error('Unexpected format');
+      photo = await decoder.rotate().toFormat(kind).toBuffer();
+      if (photo.length > MAX_SIZE) throw new Error('Encoded image too large');
+    } catch {
+      return NextResponse.json({error:'Invalid or oversized image. Choose a smaller photo.'},{status:400});
     }
 
+    const storage = supabaseAdmin.storage;
+    let bucket = await storage.getBucket('product-images');
+    if (!bucket.data) {
+      await storage.createBucket('product-images', {public:true, allowedMimeTypes:['image/jpeg','image/png','image/webp'], fileSizeLimit:MAX_SIZE});
+      bucket = await storage.getBucket('product-images');
+    }
+    if (!bucket.data?.public) {
+      return NextResponse.json({error:'Product image storage is unavailable. Please contact support.'},{status:503});
+    }
     const ext = kind === 'jpeg' ? 'jpg' : kind;
-    const key = `${scope.sellerId}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+    const key = `${scope.sellerId}/${randomUUID()}.${ext}`;
 
     const { error: uploadError } = await supabaseAdmin.storage
       .from('product-images')
-      .upload(key, buffer, { contentType: mime, upsert: false });
+      .upload(key, photo, { contentType: 'image/' + kind, upsert: false });
     if (uploadError) {
       console.error('[upload-product-image] storage upload failed:', uploadError.message);
       return NextResponse.json(

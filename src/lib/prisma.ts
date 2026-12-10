@@ -78,8 +78,10 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 // Kicked off once per server process so the additive marketplace tables/columns
 // exist before application queries need them. Fire-and-forget: critical routes
 // additionally await ensureSchema() directly.
-import('./dbBootstrap')
-  .then((m) => m.ensureSchema())
-  .catch(() => {
-    /* never block module load */
-  });
+if (process.env.NEXT_PHASE !== 'phase-production-build') {
+  import('./dbBootstrap')
+    .then((m) => m.ensureSchema())
+    .catch(() => {
+      /* never block module load */
+    });
+}

@@ -1,3 +1,4 @@
+import { ProductPhoto } from '../../components/ProductPhoto';
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Star, Shield, Heart, Phone, Mail, MapPin, Calendar } from 'lucide-react';
@@ -55,8 +56,8 @@ const ProductCard = ({ product }: { product: Product }) => (
     to={`/product/${product.id}`}
     className="bg-white rounded-lg shadow hover:shadow-lg transition-shadow duration-300 overflow-hidden block"
   >
-    <img
-      src={product.image_url || 'https://images.pexels.com/photos/607812/pexels-photo-607812.jpeg'}
+    <ProductPhoto
+      src={product.image_url || '/product-unavailable.svg'}
       alt={product.title}
       className="w-full h-48 object-cover bg-gray-200"
     />
@@ -167,7 +168,7 @@ export default function StorePage() {
         // Calculate average rating
         if (reviewsData && reviewsData.length > 0) {
           const avgRating =
-            reviewsData.reduce((sum, r) => sum + r.rating, 0) /
+            reviewsData.reduce((sum: number, r: {rating:number}) => sum + r.rating, 0) /
             reviewsData.length;
           setAverageRating(avgRating);
         }

@@ -1,11 +1,12 @@
+import { nextOrderNumbers } from './orderNumbers';
+import { checkoutGst } from './money';
+import { isProductPubliclyVisible } from './productPolicy';
+import { MasterCourierService } from './masterCourierService';
 import { prisma } from './prisma';
 import { sendOrderConfirmationAlert } from './alerts';
 import {
-  allocateProportionally,
-  extractPaymentMethodDetails,
-  getRazorpayConfig,
+  resolveServerDiscount,
 } from './razorpay';
-import { syncRazorpayRefundEntity } from './refundService';
 
 /**
  * The ONLY payment methods ShopTantra supports.
@@ -42,6 +43,7 @@ interface ProcessOrderParams {
     buyerEmail?: string;
     buyerPhone?: string;
     sellerId: string;
+    couponCode?: string;
     subtotal: number;
     shippingAmount: number;
     taxAmount: number;
@@ -119,7 +121,7 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * subsequent `commission.create` fail with 25P02. Selecting only the column we
  * actually need makes the lookup robust even if sibling columns drift.
  */
-async function resolveFallbackCommissionRate(client: any, category: string): Promise<number | null> {
+export async function resolveFallbackCommissionRate(client: any, category: string): Promise<number | null> {
   try {
     const categoryRule = await client.commissionRule.findFirst({
       where: { scope: 'CATEGORY', category, isActive: true },
@@ -163,6 +165,9 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
     );
   }
 
+  // Prepaid orders are fulfilled only by confirmRazorpayPayment after capture verification.
+  if (gateway !== 'COD' || (method && method !== 'COD')) throw new Error('Verified capture required.');
+
   try {
     // Make sure the marketplace schema (settlement ledger etc.) exists
     const { ensureSchema } = await import('./dbBootstrap');
@@ -201,6 +206,7 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
         ? await prisma.order.findUnique({ where: { id: existingPayment.orderId } })
         : null;
 
+      if (!existingOrder || existingOrder.buyerId !== orderData.buyerId) throw new Error('Order reference unavailable.');
       return {
         success: true,
         message: 'Duplicate payment skipped',
@@ -218,34 +224,41 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
       buyerName = 'Customer Account',
       buyerEmail = 'customer@my-shop.in',
       buyerPhone = '9999999999',
-      sellerId,
-      subtotal,
-      shippingAmount,
-      taxAmount,
-      discountAmount,
-      totalAmount,
-      items,
+      items: cartItems,
       shippingAddress,
     } = orderData;
 
-    // Validate that the payment amount matches the order total
-    if (Math.round(amount) !== Math.round(totalAmount)) {
-      throw new Error(`Amount mismatch: gateway amount is ${amount}, order total is ${totalAmount}`);
+    if (!Array.isArray(cartItems) || !cartItems.length || !/^\d{6}$/.test(shippingAddress?.pincode)) {
+      throw new Error('Invalid cart or delivery address.');
     }
-
-    // Run order fulfillment inside a single atomic transaction
-    // 3a. Resolve the fallback commission rate BEFORE the transaction.
-    //     These are read-only config lookups. Running them on `tx` was fatal:
-    //     when GlobalSettings.parentCompanyLogoUrl was missing in production,
-    //     Prisma's default full-row SELECT threw P2022, which (per Postgres)
-    //     aborted the entire interactive transaction, poisoning every later
-    //     statement - including `commission.create` (error 25P02) - and turned
-    //     the checkout into a 500. Running on the standalone `prisma` client
-    //     keeps one bad read from aborting an otherwise-good order.
-    const primaryCategory = items[0]?.category || 'General';
-    const fallbackCommissionRate = await resolveFallbackCommissionRate(prisma, primaryCategory);
-
-    const result = await prisma.$transaction(async (tx) => {
+    const products = await prisma.product.findMany({where:{id:{in:cartItems.map(i => i.productId)}}});
+    const validated = cartItems.map(item => {
+      const p = products.find(row => row.id === item.productId);
+      if (!p || !isProductPubliclyVisible(p) || !Number.isSafeInteger(item.quantity) || item.quantity <= 0)
+        throw new Error('Invalid order item.');
+      return {productId:p.id, sellerId:p.sellerId, price:p.price, weight:p.weight || 0.5,
+        category:p.category, title:p.title, quantity:item.quantity};
+    });
+    const goods = round2(validated.reduce((sum, i) => sum + i.price * i.quantity, 0));
+    const {discountAmount: discount} = await resolveServerDiscount({couponCode:orderData.couponCode,
+      clientDiscountAmount:orderData.discountAmount, subtotal:goods, sellerIds:validated.map(i => i.sellerId)});
+    const tax = checkoutGst(goods - discount);
+    const rates = await Promise.all(validated.map(i => MasterCourierService.calculateRates('', shippingAddress.pincode,
+      i.weight * i.quantity, 'COD', i.price * i.quantity)));
+    const shipping = rates.reduce((sum,r) => {
+      const eligible = r.find(option => option.isCodSupported);
+      if (!eligible) throw new Error('COD delivery is unavailable.');
+      return sum + eligible.rate;
+    },0);
+    const total = round2(goods - discount + tax + shipping);
+    if (goods !== round2(orderData.subtotal) || orderData.discountAmount !== discount ||
+        orderData.taxAmount !== tax || orderData.shippingAmount !== shipping ||
+        round2(orderData.totalAmount) !== total || round2(amount) !== total) throw new Error('Order total changed.');
+    const {buildSellerBuckets} = await import('./razorpayOrderService');
+    const buckets = buildSellerBuckets({items:validated, shippingAmount:shipping, taxAmount:tax, discountAmount:discount});
+    const groupId = crypto.randomUUID();
+    const commissions = await Promise.all(buckets.map(b => resolveFallbackCommissionRate(prisma, b.items[0].category || 'General')));
+    const results = await prisma.$transaction(async (tx) => {
       // 1. Ensure User profile exists.
       //    The upsert create branch MUST include all required fields (password is NOT NULL).
       //    For authenticated buyers the user row already exists (update path).
@@ -290,401 +303,280 @@ export async function processVerifiedOrder(params: ProcessOrderParams) {
         });
       }
 
-      // 2. Ensure Seller profile exists.
-      //    Pickup address verification is enforced by the Shipping Xpress integration
-      //    (shipmentService.ts) — blocking an entire order here is too strict for the
-      //    initial production launch where sellers may not yet have a verified address.
-      //    Orders can proceed; shipping will be queued as PENDING_PROVIDER_CONFIRMATION
-      //    until the seller verifies their address.
-      const productIds = items.map(i => i.productId).filter(Boolean);
-      const dbProducts = productIds.length
-        ? await tx.product.findMany({ where: { id: { in: productIds } } })
-        : [];
-      const productMap = new Map(dbProducts.map((p: any) => [p.id, p]));
-
-      const effectiveSellerId =
-        sellerId && sellerId !== 'seller_placeholder'
-          ? sellerId
-          : (dbProducts[0]?.sellerId || sellerId);
-
-      const seller = await tx.seller.findUnique({
-        where: { id: effectiveSellerId },
-        include: { pickupAddress: true }
-      });
-      if (!seller) {
-        throw new Error(`Seller profile with ID ${effectiveSellerId} not found.`);
-      }
-
-      for (const item of items) {
-        const dbProduct = productMap.get(item.productId);
-        if (!dbProduct) {
-          throw new Error(`Product "${item.title}" was not found in the catalogue.`);
-        }
-        if (dbProduct.status === 'BLOCKED') {
-          throw new Error(`Product "${dbProduct.title}" is currently unavailable.`);
-        }
-        // SECURITY: quantity is browser-supplied and was only ever compared with
-        // `> stock`. A NEGATIVE quantity therefore slipped through: it satisfied
-        // `quantity > stock`, produced a negative line total, and - because the
-        // stock write below uses `decrement` - INVENTED stock (-3 became +3).
-        // A fractional quantity likewise corrupted the ledger. Require a
-        // positive whole number before anything is computed or written.
-        const qty = Number(item.quantity);
-        if (!Number.isInteger(qty) || qty <= 0) {
-          throw new Error(
-            `Invalid quantity for "${dbProduct.title}". Quantity must be a positive whole number.`
-          );
-        }
-        if (qty > dbProduct.stock) {
-          throw new Error(`Insufficient stock for "${dbProduct.title}". Available: ${dbProduct.stock}.`);
-        }
-      }
-
-      const computedSubtotal = round2(
-        items.reduce((sum: number, item) => {
-          const dbProduct = productMap.get(item.productId);
-          const unitPrice = dbProduct ? dbProduct.price : item.price;
-          return sum + unitPrice * item.quantity;
-        }, 0)
-      );
-
-      // Reject any attempt to write a tampered subtotal/total.
-      if (Math.abs(computedSubtotal - round2(subtotal)) > 0.49) {
-        throw new Error(
-          `Order subtotal mismatch. Server recomputed ₹${computedSubtotal} from the catalogue but received ₹${subtotal}.`
-        );
-      }
-      const computedTotal = round2(computedSubtotal - discountAmount + shippingAmount + taxAmount);
-      if (Math.round(computedTotal) !== Math.round(totalAmount)) {
-        throw new Error(
-          `Order total mismatch. Server recomputed ₹${computedTotal} but received ₹${totalAmount}.`
-        );
-      }
-
-      // SECURITY: these three are browser-supplied. `discountAmount` was only
-      // bounded by the total check above, so a caller could claim a discount
-      // large enough to make the payable amount near-zero (or, with a negative
-      // shipping/tax value, negative) and still have it written to the ledger.
-      // Reject negatives and any discount larger than the goods it discounts.
-      for (const [label, value] of [
-        ['discount', discountAmount],
-        ['shipping', shippingAmount],
-        ['tax', taxAmount],
-      ] as const) {
-        if (!Number.isFinite(Number(value)) || Number(value) < 0) {
-          throw new Error(`Invalid ${label} amount.`);
-        }
-      }
-      if (Number(discountAmount) > computedSubtotal) {
-        throw new Error('Discount cannot exceed the order subtotal.');
-      }
-
-      // 4. Persist verified products / decrement stock within the transaction
-      for (const item of items) {
-        const dbProduct = productMap.get(item.productId);
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { stock: dbProduct ? { decrement: item.quantity } : item.quantity },
+      const numbers = await nextOrderNumbers(tx, buckets.length);
+      const rows = [];
+      for (const [index, bucket] of buckets.entries()) {
+        const {sellerId:effectiveSellerId, items, subtotal, taxAmount, shippingAmount, discountAmount, totalAmount} = bucket;
+        const fallbackCommissionRate = commissions[index];
+        const dbProducts = await tx.product.findMany({where:{sellerId:effectiveSellerId, id:{in:items.map(i => i.productId)}}});
+        const productMap = new Map(dbProducts.map(p => [p.id,p]));
+        const seller = await tx.seller.findUnique({
+          where: { id: effectiveSellerId },
+          include: { pickupAddress: true }
         });
-      }
+        if (!seller) {
+          throw new Error(`Seller profile with ID ${effectiveSellerId} not found.`);
+        }
 
-      // 4. Generate Order Number: SHP-YYYY-000001
-      const currentYear = new Date().getFullYear();
-      const lastOrder = await tx.order.findFirst({
-        where: {
-          orderNumber: {
-            startsWith: `SHP-${currentYear}-`,
-          },
-        },
-        orderBy: {
-          createdAt: 'desc',
-        },
-      });
-
-      let nextSequence = 1;
-      if (lastOrder) {
-        const parts = lastOrder.orderNumber.split('-');
-        if (parts.length === 3) {
-          const seq = parseInt(parts[2], 10);
-          if (!isNaN(seq)) {
-            nextSequence = seq + 1;
+        for (const item of items) {
+          const dbProduct = productMap.get(item.productId);
+          if (!dbProduct) {
+            throw new Error(`Product "${item.title}" was not found in the catalogue.`);
+          }
+          if (!isProductPubliclyVisible(dbProduct) || dbProduct.price !== item.price) {
+            throw new Error(`Product "${dbProduct.title}" is currently unavailable.`);
+          }
+          // SECURITY: quantity is browser-supplied and was only ever compared with
+          // `> stock`. A NEGATIVE quantity therefore slipped through: it satisfied
+          // `quantity > stock`, produced a negative line total, and - because the
+          // stock write below uses `decrement` - INVENTED stock (-3 became +3).
+          // A fractional quantity likewise corrupted the ledger. Require a
+          // positive whole number before anything is computed or written.
+          const qty = Number(item.quantity);
+          if (!Number.isInteger(qty) || qty <= 0) {
+            throw new Error(
+              `Invalid quantity for "${dbProduct.title}". Quantity must be a positive whole number.`
+            );
+          }
+          if (qty > dbProduct.stock) {
+            throw new Error(`Insufficient stock for "${dbProduct.title}". Available: ${dbProduct.stock}.`);
           }
         }
-      }
 
-      const paddedSequence = String(nextSequence).padStart(6, '0');
-      const orderNumber = `SHP-${currentYear}-${paddedSequence}`;
+        const computedSubtotal = round2(
+          items.reduce((sum: number, item) => {
+            const dbProduct = productMap.get(item.productId);
+            const unitPrice = dbProduct ? dbProduct.price : item.price;
+            return sum + unitPrice * item.quantity;
+          }, 0)
+        );
 
-      const isPendingMethod = gateway === 'COD' || gateway === 'MANUAL_UPI' || method === 'COD' || method === 'UPI';
-      const finalPaymentStatus = isPendingMethod 
-        ? (method === 'COD' || gateway === 'COD' ? 'COD_PENDING' : 'UPI_VERIFICATION_PENDING') 
-        : 'PAID';
-      const finalPaymentRecordStatus = isPendingMethod ? 'PENDING' : 'PAID';
-      const finalCommissionStatus = isPendingMethod ? 'PENDING' : 'PROCESSED';
+        if (computedSubtotal !== subtotal) throw new Error('Catalogue price changed.');
+        for (const item of items) {
+          const updated = await tx.product.updateMany({
+            where: {id:item.productId, sellerId:effectiveSellerId, stock:{gte:item.quantity}, price:item.price},
+            data: {stock:{decrement:item.quantity}},
+          });
+          if (updated.count !== 1) throw new Error('Stock or price changed.');
+        }
 
-      // 5. Create Order
-      //
-      // `Order.status` is the FULFILMENT lifecycle (PENDING -> CONFIRMED ->
-      // PROCESSING -> PACKED -> SHIPPED -> OUT_FOR_DELIVERY -> DELIVERED /
-      // CANCELLED), which is what every filter in the app reads:
-      //   /api/corporate/orders      status IN (PENDING, CONFIRMED, PROCESSING, ...)
-      //   /api/analytics             PENDING|CONFIRMED|PROCESSING|SHIPPED => pendingOrders
-      //   seller Orders / admin Orders status filters
-      //   /api/shipment/update-status overwrites it with the shipment status
-      //
-      // This line used to write `status: 'PAID'`, which is a PAYMENT value. Every
-      // brand-new order therefore matched no lifecycle bucket at all: it was
-      // invisible in the corporate order list, uncounted as pending/completed/
-      // cancelled in analytics, and unfilterable on the seller dashboard. A new
-      // order is accepted, not yet dispatched, so it starts at CONFIRMED; money
-      // state lives in `paymentStatus` and the Payment row.
-      const order = await tx.order.create({
-        data: {
-          orderNumber,
-          buyerId: user.id,
-          sellerId: seller.id,
-          status: 'CONFIRMED',
-          paymentStatus: finalPaymentStatus,
-          paymentMethod: method || 'ONLINE_PAYMENT',
-          subtotal: computedSubtotal,
-          discountAmount,
-          shippingAmount,
-          taxAmount,
-          totalAmount,
-          shippingAddress: typeof shippingAddress === 'string' ? shippingAddress : JSON.stringify(shippingAddress || {}),
-          items: {
-            create: items.map((item: any) => {
-              const dbProduct = productMap.get(item.productId);
-              const unitPrice = dbProduct ? dbProduct.price : item.price;
-              return {
-                productId: item.productId,
-                title: item.title,
-                price: unitPrice,
-                quantity: item.quantity,
-                total: unitPrice * item.quantity,
-              };
-            }),
+        const orderNumber = numbers[index];
+        const isPendingMethod = gateway === 'COD' || String(gateway) === 'MANUAL_UPI' || method === 'COD' || method === 'UPI';
+        const finalPaymentStatus = isPendingMethod
+          ? (method === 'COD' || gateway === 'COD' ? 'COD_PENDING' : 'UPI_VERIFICATION_PENDING')
+          : 'PAID';
+        const finalPaymentRecordStatus = isPendingMethod ? 'PENDING' : 'PAID';
+        const finalCommissionStatus = isPendingMethod ? 'PENDING' : 'PROCESSED';
+
+        // 5. Create Order
+        //
+        // `Order.status` is the FULFILMENT lifecycle (PENDING -> CONFIRMED ->
+        // PROCESSING -> PACKED -> SHIPPED -> OUT_FOR_DELIVERY -> DELIVERED /
+        // CANCELLED), which is what every filter in the app reads:
+        //   /api/corporate/orders      status IN (PENDING, CONFIRMED, PROCESSING, ...)
+        //   /api/analytics             PENDING|CONFIRMED|PROCESSING|SHIPPED => pendingOrders
+        //   seller Orders / admin Orders status filters
+        //   /api/shipment/update-status overwrites it with the shipment status
+        //
+        // This line used to write `status: 'PAID'`, which is a PAYMENT value. Every
+        // brand-new order therefore matched no lifecycle bucket at all: it was
+        // invisible in the corporate order list, uncounted as pending/completed/
+        // cancelled in analytics, and unfilterable on the seller dashboard. A new
+        // order is accepted, not yet dispatched, so it starts at CONFIRMED; money
+        // state lives in `paymentStatus` and the Payment row.
+        const order = await tx.order.create({
+          data: {
+            orderNumber,
+            checkoutGroupId: groupId,
+            buyerId: user.id,
+            sellerId: seller.id,
+            status: 'CONFIRMED',
+            paymentStatus: finalPaymentStatus,
+            paymentMethod: 'COD',
+            isCod: true,
+            couponCode: orderData.couponCode?.trim().toUpperCase() || null,
+            subtotal: computedSubtotal,
+            discountAmount,
+            shippingAmount,
+            taxAmount,
+            totalAmount,
+            shippingAddress: typeof shippingAddress === 'string' ? shippingAddress : JSON.stringify(shippingAddress || {}),
+            items: {
+              create: items.map((item: any) => {
+                const dbProduct = productMap.get(item.productId);
+                const unitPrice = dbProduct ? dbProduct.price : item.price;
+                return {
+                  productId: item.productId,
+                  title: item.title,
+                  price: unitPrice,
+                  quantity: item.quantity,
+                  total: unitPrice * item.quantity,
+                };
+              }),
+            },
           },
-        },
-      });
+        });
 
-      // 6. Create/Upsert Payment record
-      const payment = await tx.payment.create({
-        data: {
-          orderId: order.id,
-          gateway,
-          amount: totalAmount,
-          status: finalPaymentRecordStatus,
-          method: method || gateway,
-          webhookVerified: !isPendingMethod,
-          transactionReference,
-          // gatewayLogs is a String? column: serialize first. Passing a raw
-          // object throws "Invalid prisma.payment.create() ... Expected String
-          // or Null, provided Object" and kills COD/Razorpay checkout.
-          gatewayLogs: serializeGatewayLogs(gatewayLogs),
-        },
-      });
+        // 6. Create/Upsert Payment record
+        const payment = await tx.payment.create({
+          data: {
+            orderId: order.id,
+            gateway,
+            amount: totalAmount,
+            status: finalPaymentRecordStatus,
+            method: method || gateway,
+            webhookVerified: !isPendingMethod,
+            transactionReference: index ? transactionReference + ':' + index : transactionReference,
+            // gatewayLogs is a String? column: serialize first. Passing a raw
+            // object throws "Invalid prisma.payment.create() ... Expected String
+            // or Null, provided Object" and kills COD/Razorpay checkout.
+            gatewayLogs: serializeGatewayLogs(gatewayLogs),
+          },
+        });
 
-      // 7. Calculate Commission fee (server-side resolution).
-      //    The rate was pre-resolved BEFORE this transaction - see
-      //    resolveFallbackCommissionRate above. The product-specific override is a
-      //    pure in-memory lookup on rows already fetched in this tx, so it can
-      //    neither fail nor abort the transaction.
-      const productSpecific = dbProducts.find((p: any) => p.commissionPercent != null);
-      const commissionRate = productSpecific && productSpecific.commissionPercent != null
-        ? Number(productSpecific.commissionPercent)
-        : (fallbackCommissionRate ?? (Number(seller.commissionRate) || 10));
-      const commissionAmount = round2((totalAmount * commissionRate) / 100);
-      const sellerPayout = round2(totalAmount - commissionAmount);
+        // 7. Calculate Commission fee (server-side resolution).
+        //    The rate was pre-resolved BEFORE this transaction - see
+        //    resolveFallbackCommissionRate above. The product-specific override is a
+        //    pure in-memory lookup on rows already fetched in this tx, so it can
+        //    neither fail nor abort the transaction.
+        const productSpecific = dbProducts.find((p: any) => p.commissionPercent != null);
+        const commissionRate = productSpecific && productSpecific.commissionPercent != null
+          ? Number(productSpecific.commissionPercent)
+          : (fallbackCommissionRate ?? (Number(seller.commissionRate) || 10));
+        const commissionAmount = round2((totalAmount * commissionRate) / 100);
+        const sellerPayout = round2(totalAmount - commissionAmount);
 
-      // 8. Create Commission entry
-      const commission = await tx.commission.create({
-        data: {
-          orderId: order.id,
-          sellerId: seller.id,
-          orderAmount: totalAmount,
-          grossAmount: totalAmount,
+        // 8. Create Commission entry
+        const commission = await tx.commission.create({
+          data: {
+            orderId: order.id,
+            sellerId: seller.id,
+            orderAmount: totalAmount,
+            grossAmount: totalAmount,
+            commissionRate,
+            commissionAmount,
+            sellerPayout,
+            status: finalCommissionStatus,
+          },
+        });
+
+        // 9. Update Vendor Wallet (route to pendingEarnings for pending payments)
+        const walletUpdate = isPendingMethod
+          ? { pendingEarnings: { increment: sellerPayout } }
+          : { balance: { increment: sellerPayout } };
+
+        const walletCreate = isPendingMethod
+          ? { sellerId: seller.id, balance: 0.0, pendingEarnings: sellerPayout }
+          : { sellerId: seller.id, balance: sellerPayout, pendingEarnings: 0.0 };
+
+        const wallet = await tx.vendorWallet.upsert({
+          where: { sellerId: seller.id },
+          update: walletUpdate,
+          create: walletCreate,
+        });
+
+        // 10. Log Wallet Transaction
+        await tx.walletTransaction.create({
+          data: {
+            walletId: wallet.id,
+            amount: sellerPayout,
+            type: 'CREDIT',
+            description: isPendingMethod
+              ? `Pending earnings logged for Order ${orderNumber} (${finalPaymentStatus})`
+              : `Earnings credited for Order ${orderNumber}`,
+          },
+        });
+
+        // 13. Create Admin Notification
+        await tx.adminNotification.create({
+          data: {
+            title: isPendingMethod ? 'New Order Awaiting Verification' : 'New Paid Marketplace Order',
+            message: isPendingMethod
+              ? `Order ${orderNumber} of ₹${totalAmount} placed via ${method || gateway} (Status: ${finalPaymentStatus}).`
+              : `Order ${orderNumber} of ₹${totalAmount} paid. Platform commission ₹${commissionAmount}, seller payout ₹${sellerPayout}.`,
+            type: 'ORDER',
+          },
+        });
+
+        rows.push({
+          order,
+          payment,
+          commission,
+          wallet,
+          seller,
+          isPendingMethod,
           commissionRate,
           commissionAmount,
           sellerPayout,
-          status: finalCommissionStatus,
-        },
-      });
-
-      // 9. Update Vendor Wallet (route to pendingEarnings for pending payments)
-      const walletUpdate = isPendingMethod
-        ? { pendingEarnings: { increment: sellerPayout } }
-        : { balance: { increment: sellerPayout } };
-
-      const walletCreate = isPendingMethod
-        ? { sellerId: seller.id, balance: 0.0, pendingEarnings: sellerPayout }
-        : { sellerId: seller.id, balance: sellerPayout, pendingEarnings: 0.0 };
-
-      const wallet = await tx.vendorWallet.upsert({
-        where: { sellerId: seller.id },
-        update: walletUpdate,
-        create: walletCreate,
-      });
-
-      // 10. Log Wallet Transaction
-      await tx.walletTransaction.create({
-        data: {
-          walletId: wallet.id,
-          amount: sellerPayout,
-          type: 'CREDIT',
-          description: isPendingMethod
-            ? `Pending earnings logged for Order ${orderNumber} (${finalPaymentStatus})`
-            : `Earnings credited for Order ${orderNumber}`,
-        },
-      });
-
-      // 13. Create Admin Notification
-      await tx.adminNotification.create({
-        data: {
-          title: isPendingMethod ? 'New Order Awaiting Verification' : 'New Paid Marketplace Order',
-          message: isPendingMethod 
-            ? `Order ${orderNumber} of ₹${totalAmount} placed via ${method || gateway} (Status: ${finalPaymentStatus}).`
-            : `Order ${orderNumber} of ₹${totalAmount} paid. Platform commission ₹${commissionAmount}, seller payout ₹${sellerPayout}.`,
-          type: 'ORDER',
-        },
-      });
-
-      return {
-        order,
-        payment,
-        commission,
-        wallet,
-        seller,
-        isPendingMethod,
-        commissionRate,
-        commissionAmount,
-        sellerPayout,
-        totalAmount,
-      };
-    });
-
-    // 11. Payment split bookkeeping (platform amount vs seller transfer amount).
-    //     POST-COMMIT and non-fatal: these columns are added by migration
-    //     20260825000000. If that migration is still pending in production the
-    //     already-committed order must still complete, so a missing column only
-    //     logs a warning. Running on the standalone client (not `tx`) means the
-    //     write can never poison the fulfilment transaction it's no longer in.
-    try {
-      await prisma.payment.update({
-        where: { id: result.payment.id },
-        data: {
-          platformAmount: result.commissionAmount,
-          sellerTransferAmount: result.sellerPayout,
-        },
-      });
-    } catch (splitError: any) {
-      console.warn('Payment split columns not yet available (migration pending). Skipping split bookkeeping.', splitError?.message);
-    }
-
-    // 12. Seller Settlement ledger. POST-COMMIT and non-fatal: a prepaid order is
-    //     recorded as PENDING until the official Razorpay Route / linked-account
-    //     transfer actually executes. The seller is NEVER silently marked paid
-    //     when a transfer cannot happen. A missing SellerSettlement table
-    //     (migration 20260825000000 pending) only skips the ledger row.
-    let settlementStatus = 'PENDING';
-    let settlementReason: string | null = null;
-    if (result.isPendingMethod) {
-      settlementReason = 'Order payment not yet captured';
-    } else if (process.env.RAZORPAY_ROUTE_ENABLED === 'true' && result.seller?.razorpayLinkedAccountId) {
-      settlementStatus = 'PROCESSING';
-    } else {
-      settlementReason = result.seller?.razorpayLinkedAccountId
-        ? 'AUTO_TRANSFER_NOT_CONFIGURED'
-        : 'SELLER_LINKED_ACCOUNT_MISSING';
-    }
-
-    let settlement: any = null;
-    try {
-      settlement = await prisma.sellerSettlement.create({
-        data: {
-          orderId: result.order.id,
-          sellerId: result.seller.id,
-          paymentId: result.payment.id,
-          grossAmount: result.totalAmount,
-          commissionPercent: result.commissionRate,
-          commissionAmount: result.commissionAmount,
-          sellerAmount: result.sellerPayout,
-          status: settlementStatus,
-          failureReason: settlementReason,
-        },
-      });
-    } catch (settlementError: any) {
-      console.warn('SellerSettlement table not yet available (migration pending). Skipping settlement ledger write.', settlementError?.message);
-    }
-
-    // 14. Attempt automatic seller transfer using the official Razorpay Route API.
-    //     Guarded: if the transfer fails, the settlement is marked FAILED (visible in
-    //     seller/corporate dashboards) and the order remains intact. Runs on the
-    //     standalone client against the already-committed order + settlement.
-    if (settlement && settlement.status === 'PROCESSING') {
-      try {
-        const Razorpay = (await import('razorpay')).default;
-        const rzp = new Razorpay({
-          key_id: process.env.RAZORPAY_KEY_ID!,
-          key_secret: process.env.RAZORPAY_KEY_SECRET!,
-        });
-        const transferRef = result.payment.razorpayPaymentId || result.payment.transactionReference;
-        const transfer: any = await rzp.payments.transfer(transferRef, {
-          transfers: [
-            {
-              account: result.seller?.razorpayLinkedAccountId,
-              amount: Math.round(settlement.sellerAmount * 100),
-              currency: 'INR',
-            },
-          ],
-        });
-        const transferId = transfer?.id;
-        await prisma.sellerSettlement.update({
-          where: { id: settlement.id },
-          data: { status: 'TRANSFERRED', transferId, failureReason: null },
-        });
-        await prisma.commission.update({
-          where: { orderId: result.order.id },
-          data: { status: 'PROCESSED', transferId },
-        });
-        console.log(`[SELLER TRANSFER] Transfer ${transferId} executed for order ${result.order.orderNumber}`);
-      } catch (transferError: any) {
-        console.error('[SELLER TRANSFER] Automatic transfer failed:', transferError);
-        await prisma.sellerSettlement.update({
-          where: { id: settlement.id },
-          data: {
-            status: 'FAILED',
-            failureReason: transferError?.message || 'Razorpay Route transfer failed',
-          },
+          totalAmount,
         });
       }
-    }
+      return rows;
+    });
 
-    try {
-      sendOrderConfirmationAlert(buyerEmail, buyerPhone, buyerName, result.order.orderNumber, totalAmount);
-    } catch (e) {
-      console.error('Failed to trigger customer alerts:', e);
-    }
+    for (const result of results) {
 
-    // 14b. Auto-create marketplace shipments (Shipping Xpress when enabled).
-    //      Fire-and-forget: never block order confirmation on carrier availability.
-    //      Stocks were already decremented inside this transaction; shipment
-    //      creation only books a label / creates the carrier order.
-    try {
-      const { triggerAutoShipment } = await import('./shipping/shipmentService');
-      const paymentMode = (gateway === 'COD' || method === 'COD') ? 'COD' : 'PREPAID';
-      void triggerAutoShipment(result.order.id, paymentMode);
-    } catch (shipError: any) {
-      console.warn('Auto-shipment trigger could not be scheduled:', shipError?.message || shipError);
-    }
+      // 11. Payment split bookkeeping (platform amount vs seller transfer amount).
+      //     POST-COMMIT and non-fatal: these columns are added by migration
+      //     20260825000000. If that migration is still pending in production the
+      //     already-committed order must still complete, so a missing column only
+      //     logs a warning. Running on the standalone client (not `tx`) means the
+      //     write can never poison the fulfilment transaction it's no longer in.
+      try {
+        await prisma.payment.update({
+          where: { id: result.payment.id },
+          data: {
+            platformAmount: result.commissionAmount,
+            sellerTransferAmount: result.sellerPayout,
+          },
+        });
+      } catch (splitError: any) {
+        console.warn('Payment split columns not yet available (migration pending). Skipping split bookkeeping.', splitError?.message);
+      }
 
+      // 12. Seller Settlement ledger. POST-COMMIT and non-fatal: a prepaid order is
+      //     recorded as PENDING until the official Razorpay Route / linked-account
+      //     transfer actually executes. The seller is NEVER silently marked paid
+      //     when a transfer cannot happen. A missing SellerSettlement table
+      //     (migration 20260825000000 pending) only skips the ledger row.
+      try {
+        await prisma.sellerSettlement.create({data:{
+          orderId:result.order.id, sellerId:result.seller.id, paymentId:result.payment.id,
+          grossAmount:result.totalAmount, commissionPercent:result.commissionRate,
+          commissionAmount:result.commissionAmount, sellerAmount:result.sellerPayout,
+          status:'PENDING', failureReason:'Cash on delivery not yet collected',
+        }});
+      } catch (settlementError: any) {
+        console.warn('Could not record COD settlement:', settlementError?.code || settlementError?.name);
+      }
+
+      try {
+        await sendOrderConfirmationAlert(shippingAddress.email || '', buyerPhone, buyerName, result.order.orderNumber, result.totalAmount, 'COD');
+      } catch (e) {
+        console.error('Failed to trigger customer alerts:', e);
+      }
+
+      // 14b. Auto-create marketplace shipments (Shipping Xpress when enabled).
+      //      Fire-and-forget: never block order confirmation on carrier availability.
+      //      Stocks were already decremented inside this transaction; shipment
+      //      creation only books a label / creates the carrier order.
+      try {
+        const { triggerAutoShipment } = await import('./shipping/shipmentService');
+        const paymentMode = (gateway === 'COD' || method === 'COD') ? 'COD' : 'PREPAID';
+        void triggerAutoShipment(result.order.id, paymentMode);
+      } catch (shipError: any) {
+        console.warn('Auto-shipment trigger could not be scheduled:', shipError?.message || shipError);
+      }
+
+    }
     return {
       success: true,
       message: 'Payment verified and transaction logged successfully',
-      data: result,
+      data: results[0],
+      orders: results.map(r => ({id:r.order.id, orderNumber:r.order.orderNumber})),
     };
   } catch (error: any) {
-    console.error('Error verifying payment in database:', error);
+    console.error('Order processing failed:', error?.code || error?.name);
     throw error;
   }
 }

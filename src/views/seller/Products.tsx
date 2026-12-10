@@ -1,3 +1,4 @@
+import { ProductPhoto } from '../../components/ProductPhoto';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Trash2, Edit2, Plus } from 'lucide-react';
@@ -11,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
 import { Product } from '../../types';
 
-interface ProductWithImage extends Product {
+interface ProductWithImage extends Omit<Product, 'product_images'> {
   product_images?: Array<{ url: string; is_primary: boolean }>;
 }
 
@@ -102,7 +103,7 @@ const Products = () => {
 
   const getPrimaryImage = (product: ProductWithImage) => {
     if (!product.product_images || product.product_images.length === 0) {
-      return '/placeholder.jpg';
+      return '/product-unavailable.svg';
     }
     const primaryImage = product.product_images.find((img) => img.is_primary);
     return primaryImage ? primaryImage.url : product.product_images[0].url;
@@ -189,13 +190,10 @@ const Products = () => {
                   key: 'image',
                   header: 'Image',
                   render: (product) => (
-                    <img
+                    <ProductPhoto
                       src={getPrimaryImage(product)}
                       alt={product.title}
                       className="w-10 h-10 rounded-lg object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = '/placeholder.jpg';
-                      }}
                     />
                   ),
                 },

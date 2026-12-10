@@ -141,7 +141,7 @@ async function main() {
   );
 
   console.log('\n[5] The payment write is idempotent on transactionReference');
-  const ref = 'txn_cod_idem_1';
+  const ref = `txn_cod_idem_${crypto.randomUUID()}`;
   await prisma.payment.create({
     data: { orderId: 'order_idem_1', gateway: 'COD', amount: 624, method: 'COD', transactionReference: ref, gatewayLogs: serializeGatewayLogs(null) },
   });

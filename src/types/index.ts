@@ -1,6 +1,7 @@
 export type UserRole = 'buyer' | 'seller' | 'admin';
 
 export interface Profile {
+  has_seller_profile?: boolean;
   id: string;
   user_id: string;
   role: UserRole;

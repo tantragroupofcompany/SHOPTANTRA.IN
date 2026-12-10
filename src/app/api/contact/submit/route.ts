@@ -55,7 +55,7 @@ export async function POST(request: Request) {
     });
 
     // 4. Logging Submission
-    console.log(`[CONTACT INQUIRY RECEIVED]: ID=${inquiry.id}, Name=${cleanName}, Email=${cleanEmail}`);
+    console.log(`[CONTACT INQUIRY RECEIVED]: ID=${inquiry.id}`);
 
     return NextResponse.json({
       success: true,

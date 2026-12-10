@@ -126,6 +126,7 @@ model Product {
   sku                  String?
   barcode              String?
   status               String      @default("DRAFT")
+  videoUrl             String?
   images               String?
   variants             String?
   tags                 String?

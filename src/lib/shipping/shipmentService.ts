@@ -1,3 +1,4 @@
+import { allocateProportionally } from '../razorpay';
 /**
  * SHOP TANTRA — Shipment orchestration service (Phases 2, 4, 6, 7, 9, 16).
  *
@@ -26,7 +27,7 @@ import {
   computeIdempotencyKey,
   validateSellerForShipment,
   aggregatePackageMetrics,
-  estimateCodAmount,
+
   sanitizeForLog,
 } from './helpers';
 import type { GroupItem, SellerForShipping, PickupForShipping } from './helpers';
@@ -173,6 +174,7 @@ async function resolveCourierPartnerId(courierName: string | null | undefined, p
 
 /** Determine the stored ShopTantra shipment status from a provider result. */
 function statusFromProviderResult(res: CreateShipmentResult): ShipmentStatus {
+  if (res.status === 'FAILED' || res.status === 'CANCELLED') return res.status;
   if (res.success && res.awb) return 'CONFIRMED';
   if (res.success) return 'BOOKED';
   return 'PENDING_PROVIDER_CONFIRMATION';
@@ -280,6 +282,10 @@ export async function createShipmentsForOrder(params: {
   if (!items.length) throw createError('Order has no items.');
 
   const grouped = groupItemsBySeller(items);
+  const sellers = Object.keys(grouped);
+  const shares = allocateProportionally(pm === 'COD' ? order.totalAmount : 0,
+    sellers.map(id=>grouped[id].reduce((n,i)=>n+i.total,0)));
+  const collect = new Map(sellers.map((id,i)=>[id,shares[i]]));
   const results: CreatedShipmentView[] = [];
 
   for (const [sellerId, sellerItems] of Object.entries(grouped)) {
@@ -289,7 +295,8 @@ export async function createShipmentsForOrder(params: {
         orderId: params.orderId,
         sellerId,
         provider: SHIPMENT_PROVIDER,
-        OR: [{ providerShipmentId: { not: null } }, { awbNumber: { not: null } }],
+        OR: [{ providerShipmentId: { not: null } }, { providerOrderId: { not: null } }, { awbNumber: { not: null } },
+          {failureReason:'Carrier did not return a shipment reference. Reconcile before retrying.'}],
       },
     });
     if (existing) {
@@ -313,20 +320,21 @@ export async function createShipmentsForOrder(params: {
     );
 
     if (blockReason) {
-      results.push(await persistBlocked(params.orderId, sellerId, pm, sellerItems, blockReason));
+      results.push(await persistBlocked(params.orderId, sellerId, pm, sellerItems, blockReason, collect.get(sellerId)!));
       continue;
     }
 
     const pkg = aggregatePackageMetrics(sellerItems);
     const idempotencyKey = computeIdempotencyKey(order.orderNumber, sellerId, SHIPMENT_PROVIDER);
     const input: CreateShipmentInput = {
+      provider: SHIPMENT_PROVIDER,
       orderId: params.orderId,
       orderNumber: order.orderNumber,
       sellerId,
       sellerName: pickup?.storeName || seller?.storeName || '',
       idempotencyKey,
       paymentMode: pm,
-      codAmount: estimateCodAmount(sellerItems, pm, order.shippingAmount || 0),
+      codAmount: collect.get(sellerId)!,
       declaredAmount: sellerItems.reduce((a, i) => a + i.total, 0),
       weight: pkg.weight,
       length: pkg.length,
@@ -394,11 +402,17 @@ async function persistBlocked(
   sellerId: string,
   paymentMode: 'PREPAID' | 'COD',
   sellerItems: GroupItem[],
-  reason: string
+  reason: string,
+  codAmount: number
 ): Promise<CreatedShipmentView> {
   const pkg = aggregatePackageMetrics(sellerItems);
   try {
-    const created = await prisma.shipment.create({
+    const clientRef = computeIdempotencyKey(`BLOCKED-${orderId}`, sellerId, SHIPMENT_PROVIDER);
+    const created = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+      const existing = await tx.shipment.findFirst({where:{orderId,sellerId,clientRef}});
+      if (existing) return tx.shipment.update({where:{id:existing.id},data:{failureReason:reason,codAmount}});
+      return tx.shipment.create({
       data: {
         shipmentNumber: `STBLK-${Date.now().toString(36).toUpperCase()}`,
         orderId,
@@ -406,15 +420,16 @@ async function persistBlocked(
         provider: SHIPMENT_PROVIDER,
         status: 'PENDING_PROVIDER_CONFIRMATION',
         paymentMode,
-        codAmount: estimateCodAmount(sellerItems, paymentMode),
+        codAmount,
         weight: pkg.weight,
         length: pkg.length,
         width: pkg.width,
         height: pkg.height,
         declaredValue: sellerItems.reduce((a, i) => a + i.total, 0),
         failureReason: reason,
-        clientRef: computeIdempotencyKey(`BLOCKED-${orderId}`, sellerId, SHIPMENT_PROVIDER),
+        clientRef,
       },
+      });
     });
     await linkOrderItems(created.id, sellerItems);
     return {
@@ -497,7 +512,7 @@ async function persistShipment(
     rawResponse: raw == null ? Prisma.JsonNull : (raw as Prisma.InputJsonValue),
   };
 
-  let created: any = null;
+  let created: any;
   try {
     created = await prisma.shipment.create({ data: base });
   } catch (e: any) {

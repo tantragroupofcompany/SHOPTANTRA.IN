@@ -58,7 +58,7 @@ export function Footer() {
       addNotification(
         'Newsletter Subscribed',
         `Successfully subscribed ${trimmedEmail} to our newsletter list!`,
-        'success'
+        'system'
       );
     } catch (err: any) {
       console.error('Newsletter subscription failed:', err);
@@ -229,9 +229,10 @@ export function Footer() {
               alt="TANTRA GROUP OF INDUSTRIES Official Logo"
               className="w-9 h-9 md:w-12 md:h-12 object-contain rounded"
             />
-            <p className="text-gray-450 dark:text-gray-400 text-xs font-bold tracking-wide">
+            <a href="https://tantragroupofindustries.online" target="_blank" rel="noopener noreferrer"
+              className="text-gray-300 dark:text-gray-400 text-xs font-bold tracking-wide hover:underline focus-visible:underline">
               TANTRA GROUP OF INDUSTRIES
-            </p>
+            </a>
           </div>
           
           {/* Payment & Security badges */}

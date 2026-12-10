@@ -221,7 +221,15 @@ export class ShippingXpressProvider extends ShippingProvider {
       // extracted defensively and the verbatim body is persisted for review.
       const parsed = parseProviderResponse(raw);
       const awb = parsed.awb ?? parsed.trackingNumber ?? null;
+      if (!awb && !parsed.providerShipmentId) {
+        const pending = failed(this.name,'Carrier did not return a shipment reference. Reconcile before retrying.',input,raw);
+        return {...pending,providerOrderId:parsed.providerOrderId ?? null};
+      }
       const mapped = mapProviderStatus(parsed.status);
+      if (mapped === 'FAILED' || mapped === 'CANCELLED') {
+        return {...failed(this.name,'Carrier reported '+mapped,input,raw),providerOrderId:parsed.providerOrderId ?? null,
+          providerShipmentId:parsed.providerShipmentId ?? null,status:mapped};
+      }
       return {
         provider: this.name,
         success: true,

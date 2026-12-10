@@ -1,7 +1,10 @@
-import { useState, useMemo, useEffect } from 'react';
+import { ProductVideo } from '../components/ProductVideo';
+import { ProductPhoto } from '../components/ProductPhoto';
+import { cataloguePhotos } from '../lib/productImages';
+import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { Heart, Star, ShoppingCart, Share2, Shield, Truck, RotateCcw, AlertTriangle, Check, ArrowRight } from 'lucide-react';
-import { Product } from '../types';
+import { Product } from '../data/products';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../lib/supabase';
 
@@ -60,51 +63,32 @@ export default function ProductDetail() {
   const handleAddToCart = () => {
     if (!product) return;
     if (product.stockCount <= 0) {
-      addNotification('Out of Stock', 'This product is currently out of stock.', 'error');
+      addNotification('Out of Stock', 'This product is currently out of stock.', 'system');
       return;
     }
-    const productImages = Array.isArray(product.images) ? product.images : [];
-    addToCart({
-      id: product.id,
-      title: product.title,
-      price: product.price,
-      image: productImages[0] || '',
-      images: productImages,
-      seller: product.seller,
-      sellerId: product.sellerId,
-      category: product.category
-    }, quantity, selectedColor, selectedSize);
-    addNotification('Added to Cart', `${product.title} has been added to your cart.`, 'success');
+    addToCart(product, quantity, selectedColor, selectedSize);
+    addNotification('Added to Cart', `${product.title} has been added to your cart.`, 'system');
   };
 
   const handleBuyNow = () => {
     if (!product) return;
     if (product.stockCount <= 0) {
-      addNotification('Out of Stock', 'This product is currently out of stock.', 'error');
+      addNotification('Out of Stock', 'This product is currently out of stock.', 'system');
       return;
     }
-    const productImages = Array.isArray(product.images) ? product.images : [];
-    addToCart({
-      id: product.id,
-      title: product.title,
-      price: product.price,
-      image: productImages[0] || '',
-      images: productImages,
-      seller: product.seller,
-      sellerId: product.sellerId,
-      category: product.category
-    }, quantity, selectedColor, selectedSize);
+    addToCart(product, quantity, selectedColor, selectedSize);
     navigate('/cart');
   };
 
   const handleShare = () => {
     navigator.clipboard.writeText(window.location.href);
     setCopied(true);
-    addNotification('Link Copied', 'Product link copied to clipboard.', 'success');
+    addNotification('Link Copied', 'Product link copied to clipboard.', 'system');
     setTimeout(() => setCopied(false), 2000);
   };
 
   useEffect(() => {
+    let current = true;
     const getProduct = async () => {
       setLoadingProduct(true);
       // Try database query
@@ -125,20 +109,8 @@ export default function ProductDetail() {
 
         if (data && !error) {
           // Parse images
-          let imagesArray: string[] = [];
-          if (data.images) {
-            try {
-              const parsed = typeof data.images === 'string' ? JSON.parse(data.images) : data.images;
-              imagesArray = Array.isArray(parsed) 
-                ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                : [];
-            } catch (e) {
-              console.warn('Failed to parse product images:', e);
-            }
-          }
-          if (imagesArray.length === 0) {
-            imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-          }
+          const imagesArray = cataloguePhotos(data);
+          if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
           // Parse variants
           let variants = { colors: [], sizes: [] };
@@ -178,10 +150,11 @@ export default function ProductDetail() {
           } catch (e) {
             console.warn('Failed to fetch seller store name/logo:', e);
           }
+          if (!current) return;
           setSellerLogo(logoUrl);
 
           const price = Number(data.price);
-          const comparePrice = Number(data.comparePrice || data.compare_price || price * 1.3);
+          const comparePrice = Number(data.comparePrice || data.compare_price || price);
           const discount = comparePrice > price ? Math.round(((comparePrice - price) / comparePrice) * 100) : 0;
 
           const dbProduct: Product = {
@@ -192,10 +165,11 @@ export default function ProductDetail() {
             price: price,
             originalPrice: comparePrice,
             discount: discount,
-            rating: Number(data.rating || 4.5),
+            rating: Number(data.rating || 0),
             reviewsCount: Number(data.reviewsCount || data.reviews_count || 0),
             category: data.category || 'General',
             images: imagesArray,
+            videoUrl: data.video_url || undefined,
             description: data.description || '',
             stockStatus: data.stock > 5 ? 'In Stock' : data.stock > 0 ? 'Low Stock' : 'Out of Stock',
             stockCount: data.stock || 0,
@@ -203,16 +177,18 @@ export default function ProductDetail() {
             specifications: specifications || {},
             reviews: []
           };
+          setQuantity(1);
+          setActiveImage(imagesArray[0]);
           setProduct(dbProduct);
           await fetchReviews(dbProduct.id);
         } else {
-          setProduct(null);
+          if (current) setProduct(null);
         }
       } catch (err) {
         console.error('Error fetching product from DB:', err);
-        setProduct(null);
+        if (current) setProduct(null);
       } finally {
-        setLoadingProduct(false);
+        if (current) setLoadingProduct(false);
       }
     };
 
@@ -222,6 +198,7 @@ export default function ProductDetail() {
       setProduct(null);
       setLoadingProduct(false);
     }
+    return () => { current = false; };
   }, [id]);
 
   const fetchReviews = async (productId?: string) => {
@@ -243,7 +220,7 @@ export default function ProductDetail() {
             userName:
               [r.users?.first_name, r.users?.last_name].filter(Boolean).join(' ').trim() ||
               'Customer',
-            rating: Number(r.rating || 5),
+            rating: Number(r.rating),
             comment: r.comment || '',
             date: r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '',
             status: r.status || 'approved',
@@ -259,18 +236,32 @@ export default function ProductDetail() {
 
   useEffect(() => {
     if (product) {
-      setActiveImage(product.images[0]);
       setSelectedColor(product.variants?.colors?.[0] ?? '');
       setSelectedSize(product.variants?.sizes?.[0] ?? '');
     }
   }, [product]);
 
-  const relatedProducts = useMemo(() => {
-    if (!product) return [];
-    return [];
-  }, [product]);
+  type Related = Pick<Product, 'id' | 'title' | 'price' | 'originalPrice' | 'discount' | 'images'>;
+  const [related, setRelated] = useState<{forId: string; rows: Related[]} | null>(null);
+  useEffect(() => {
+    if (!product || product.id !== id) return;
+    let current = true;
+    void supabase.from('products').select('*').eq('status', 'ACTIVE')
+      .eq('category', product.category).neq('id', product.id).limit(4)
+      .then(({data}) => {
+        if (!current || !Array.isArray(data)) return;
+        setRelated({forId: product.id, rows: data.map(row => {
+          const price = Number(row.price);
+          const originalPrice = Number(row.compare_price) || price;
+          return {id: row.id, title: row.title, price, originalPrice, images: cataloguePhotos(row),
+            discount: originalPrice > price ? Math.round(100 * (1 - price / originalPrice)) : 0};
+        })});
+      });
+    return () => { current = false; };
+  }, [id, product]);
+  const relatedProducts = related && related.forId === id ? related.rows : [];
 
-  if (loadingProduct) {
+  if (loadingProduct || (product && product.id !== id)) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-32 text-center flex flex-col items-center justify-center space-y-4">
         <div className="w-12 h-12 border-4 border-brand-orange border-t-transparent rounded-full animate-spin" />
@@ -361,7 +352,7 @@ export default function ProductDetail() {
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
           >
-            <img
+            <ProductPhoto
               src={activeImage}
               alt={product.title}
               className="w-full h-full object-contain"
@@ -377,6 +368,7 @@ export default function ProductDetail() {
             />
           </div>
 
+          {product.videoUrl && <ProductVideo key={product.videoUrl} src={product.videoUrl} poster={product.images[0]} title={product.title} />}
           {/* Thumbnails row */}
           {product.images.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-2">
@@ -386,7 +378,7 @@ export default function ProductDetail() {
                   onClick={() => setActiveImage(img)}
                   className={`w-20 h-20 rounded-xl overflow-hidden border-2 bg-gray-50 dark:bg-brand-navy-dark ${activeImage === img ? 'border-brand-orange' : 'border-gray-100 dark:border-brand-navy-light/10'}`}
                 >
-                  <img src={img} alt={product.title} className="w-full h-full object-cover" />
+                  <ProductPhoto src={img} alt={product.title} className="w-full h-full object-cover" />
                 </button>
               ))}
             </div>
@@ -437,7 +429,7 @@ export default function ProductDetail() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Inclusive of all taxes (GST Support Enabled)</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">GST and shipping are calculated at checkout.</p>
             </div>
             {product.discount > 0 && (
               <span className="bg-green-100 text-green-700 text-sm font-extrabold px-3 py-1.5 rounded-lg">
@@ -704,17 +696,17 @@ export default function ProductDetail() {
                 className="group bg-white dark:bg-brand-navy rounded-xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col h-full"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                  <div className="absolute top-2 right-2 text-xs font-extrabold bg-brand-orange text-white px-2 py-0.5 rounded">
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  {p.discount > 0 && <div className="absolute top-2 right-2 text-xs font-extrabold bg-brand-orange text-white px-2 py-0.5 rounded">
                     -{p.discount}%
-                  </div>
+                  </div>}
                 </div>
                 <div className="p-3.5 flex-grow flex flex-col justify-between">
                   <div>
                     <h4 className="text-sm font-semibold text-gray-800 dark:text-gray-200 line-clamp-2 leading-tight group-hover:text-brand-orange transition-colors">
                       {p.title}
                     </h4>
-                    <span className="text-[10px] text-gray-400 dark:text-gray-500 mt-1 block">{p.seller}</span>
+
                   </div>
                   <div className="mt-3 flex items-baseline justify-between">
                     <span className="text-sm font-extrabold text-brand-navy dark:text-brand-orange">

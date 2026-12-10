@@ -23,7 +23,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
-import { mockProducts, CATEGORIES_LIST } from '../data/products';
+import { ProductPhoto } from './ProductPhoto';
+import { CATEGORIES_LIST } from '../data/products';
 
 export function Navbar() {
   const navigate = useNavigate();
@@ -47,7 +48,7 @@ export function Navbar() {
   
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<typeof mockProducts>([]);
+  const [suggestions, setSuggestions] = useState<{id:string;title:string;images:string[];price:number;category:string;seller:string}[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [isListening, setIsListening] = useState(false);
 
@@ -68,30 +69,33 @@ export function Navbar() {
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setSearchQuery(value);
-    if (value.trim().length > 1) {
-      const filtered = mockProducts.filter((product) =>
-        product.title.toLowerCase().includes(value.toLowerCase()) ||
-        product.category.toLowerCase().includes(value.toLowerCase())
-      ).slice(0, 5);
-      setSuggestions(filtered);
-      setShowSuggestions(true);
-    } else {
-      setSuggestions([]);
-      setShowSuggestions(false);
-    }
+    setSuggestions([]);
+    setShowSuggestions(value.trim().length > 1);
   };
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!showSuggestions || q.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const r = await fetch('/api/catalogue/suggestions?q='+encodeURIComponent(q),{signal:controller.signal});
+        if (r.ok) { const rows = await r.json(); if (!controller.signal.aborted) setSuggestions(rows); }
+      } catch { /* The full search form remains available. */ }
+    }, 180);
+    return () => {clearTimeout(timer);controller.abort();};
+  }, [searchQuery,showSuggestions]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (searchQuery.trim()) {
       navigate(`/products?search=${encodeURIComponent(searchQuery.trim())}`);
-      setShowSuggestions(false);
+      setShowSuggestions(false); setMenuOpen(false);
     }
   };
 
-  const selectSuggestion = (title: string) => {
+  const selectSuggestion = (title: string, id: string) => {
     setSearchQuery(title);
-    navigate(`/products?search=${encodeURIComponent(title)}`);
+    navigate(`/product/${encodeURIComponent(id)}`); setMenuOpen(false);
     setShowSuggestions(false);
   };
 
@@ -219,7 +223,7 @@ export function Navbar() {
 
           <Link
             to="/register/seller"
-            className="hidden md:flex items-center gap-1 bg-brand-orange text-white hover:bg-brand-orange-hover font-semibold px-2 py-0.5 rounded transition-colors"
+            className="hidden lg:flex items-center gap-1 bg-brand-orange text-white hover:bg-brand-orange-hover font-semibold px-2 py-0.5 rounded transition-colors"
           >
             <Store size={12} />
             Become a Seller
@@ -237,7 +241,7 @@ export function Navbar() {
           </Link>
 
           {/* Categories Dropdown & AI Smart Search Bar */}
-          <div className="hidden md:flex flex-grow max-w-2xl items-center gap-2">
+          <div className="hidden lg:flex flex-grow max-w-2xl items-center gap-2">
             
             {/* Categories Menu */}
             <div className="relative">
@@ -273,7 +277,7 @@ export function Navbar() {
               <form onSubmit={handleSearchSubmit} className="relative flex items-center">
                 <input
                   type="text"
-                  placeholder="AI Smart Search: search products, brands, or categories..."
+                  placeholder="Search by product, SKU, store or category"
                   value={searchQuery}
                   onChange={handleSearchChange}
                   onFocus={() => searchQuery.trim().length > 1 && setShowSuggestions(true)}
@@ -295,7 +299,7 @@ export function Navbar() {
 
                 {/* Search submit button */}
                 <button
-                  type="submit"
+                  type="submit" aria-label="Search products"
                   className="absolute right-2 p-1.5 rounded-md bg-brand-orange text-white hover:bg-brand-orange-hover transition-colors"
                 >
                   <Search size={16} />
@@ -308,10 +312,10 @@ export function Navbar() {
                   {suggestions.map((item) => (
                     <button
                       key={item.id}
-                      onClick={() => selectSuggestion(item.title)}
+                      onClick={() => selectSuggestion(item.title,item.id)}
                       className="w-full text-left px-4 py-2 hover:bg-gray-50 dark:hover:bg-brand-navy-light text-sm text-gray-700 dark:text-gray-200 flex items-center gap-3 transition-colors"
                     >
-                      <img src={item.images[0]} alt={item.title} className="w-8 h-8 rounded object-cover" />
+                      <ProductPhoto src={item.images[0]} alt={item.title} className="w-8 h-8 rounded object-cover" />
                       <div className="flex-grow">
                         <div className="font-medium truncate">{item.title}</div>
                         <div className="text-xs text-gray-400 dark:text-gray-500">{item.category} • {item.seller}</div>
@@ -330,14 +334,14 @@ export function Navbar() {
             {/* Dark / Light Toggle */}
             <button
               onClick={toggleTheme}
-              className="hidden md:flex p-2.5 rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 transition-colors"
+              className="hidden lg:flex p-2.5 rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 transition-colors"
               title="Toggle Theme"
             >
               {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
             </button>
 
             {/* Notification Center */}
-            <div className="relative hidden md:block">
+            <div className="relative hidden lg:block">
               <button
                 onClick={() => {
                   setNotifOpen(!notifOpen);
@@ -388,7 +392,7 @@ export function Navbar() {
             {/* Wishlist Link */}
             <Link
               to="/buyer/wishlist"
-              className="hidden md:flex p-2.5 rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 relative transition-colors"
+              className="hidden lg:flex p-2.5 rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 relative transition-colors"
               title="Wishlist"
             >
               <Heart size={18} />
@@ -502,7 +506,7 @@ export function Navbar() {
               onClick={() => setMenuOpen(!menuOpen)}
               aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={menuOpen}
-              className="md:hidden p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 transition-colors"
+              className="lg:hidden p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-brand-navy-light/30 transition-colors"
             >
               {menuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
@@ -511,7 +515,7 @@ export function Navbar() {
       </div>
 
       {/* Sub-header navigation for Desktop */}
-      <div className="hidden md:block bg-gray-50 dark:bg-brand-navy border-t border-gray-100 dark:border-brand-navy-light/10 py-2.5">
+      <div className="hidden lg:block bg-gray-50 dark:bg-brand-navy border-t border-gray-100 dark:border-brand-navy-light/10 py-2.5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
           <nav className="flex items-center gap-8">
             <Link to="/" className="text-sm font-bold text-gray-700 dark:text-gray-255 hover:text-brand-orange transition-colors">Home</Link>
@@ -561,7 +565,7 @@ export function Navbar() {
 
       {/* Mobile Drawer Navigation */}
       {menuOpen && (
-        <div className="md:hidden border-t border-gray-100 dark:border-brand-navy-light/10 bg-white dark:bg-brand-navy-dark px-4 py-4 space-y-3 transition-colors duration-300">
+        <div className="lg:hidden border-t border-gray-100 dark:border-brand-navy-light/10 bg-white dark:bg-brand-navy-dark px-4 py-4 space-y-3 transition-colors duration-300">
           
           {/* Mobile search bar */}
           <form onSubmit={handleSearchSubmit} className="relative flex items-center">
@@ -569,14 +573,15 @@ export function Navbar() {
               type="text"
               placeholder="Search..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={handleSearchChange}
               className="w-full bg-gray-100 dark:bg-brand-navy-light/20 text-gray-800 dark:text-gray-200 pl-4 pr-10 py-2 rounded-lg text-sm"
             />
-            <button type="submit" className="absolute right-3 text-gray-400">
+            <button type="submit" aria-label="Search products" className="absolute right-3 text-gray-400">
               <Search size={16} />
             </button>
           </form>
 
+          {showSuggestions && suggestions.map(item=><button key={item.id} type="button" className="block w-full py-2 text-left" onClick={()=>selectSuggestion(item.title,item.id)}>{item.title} · ₹{item.price}</button>)}
           <div className="space-y-1">
             {/* Theme Toggle (Mobile Drawer) */}
             <div

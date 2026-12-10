@@ -44,6 +44,7 @@ const STATEMENTS: string[] = [
   // the polyfill derives their state from `status` (ACTIVE ⇒ APPROVED) so no
   // historical row is rewritten here.
   `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "approvalStatus" TEXT`,
+  `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "videoUrl" TEXT`,
   `ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "isFeatured" BOOLEAN NOT NULL DEFAULT false`,
   // --- Account enable/disable (admin Users screen) ---
   // Existing accounts stay active: the default backfills every row with true.

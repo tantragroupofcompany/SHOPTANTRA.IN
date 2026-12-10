@@ -48,6 +48,7 @@ export async function GET(request: any) {
         select: {
           id: true,
           title: true,
+          images: true,
           price: true,
           stock: true,
           status: true,

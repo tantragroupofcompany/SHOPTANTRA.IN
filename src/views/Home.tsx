@@ -1,3 +1,5 @@
+import { ProductPhoto } from '../components/ProductPhoto';
+import { cataloguePhotos } from '../lib/productImages';
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -23,7 +25,7 @@ import {
   ArrowLeft,
   BookOpen
 } from 'lucide-react';
-import { mockProducts, CATEGORIES_LIST, Product } from '../data/products';
+import { Product } from '../data/products';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../lib/supabase';
 
@@ -89,20 +91,8 @@ export default function Home() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            let imagesArray: string[] = [];
-            if (item.images) {
-              try {
-                const parsed = typeof item.images === 'string' ? JSON.parse(item.images) : item.images;
-                imagesArray = Array.isArray(parsed) 
-                  ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                  : [];
-              } catch (e) {
-                console.warn('Failed to parse home product images:', e);
-              }
-            }
-            if (imagesArray.length === 0) {
-              imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-            }
+            const imagesArray = cataloguePhotos(item);
+            if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
             let variants = { colors: [], sizes: [] };
             if (item.variants) {
@@ -122,38 +112,20 @@ export default function Home() {
               }
             }
 
-            // Get seller store name
-            let sellerName = 'Tantra Store';
-            try {
-              const { data: sellerData } = await supabase
-                .from('sellers')
-                .select('store_name')
-                .eq('id', item.sellerId || item.seller_id)
-                .single();
-              if (sellerData?.store_name) {
-                sellerName = sellerData.store_name;
-              }
-            } catch (e) {
-              console.warn('Failed to fetch home product seller:', e);
-            }
-
+            const sellerName = item.store_name || '';
             const price = Number(item.price);
-            const comparePrice = Number(item.comparePrice || item.compare_price || price * 1.3);
+            const comparePrice = Number(item.comparePrice || item.compare_price || price);
             const discount = comparePrice > price ? Math.round(((comparePrice - price) / comparePrice) * 100) : 0;
-
-            if (item.title && (item.title.toUpperCase().includes('FOREVER FACE WASH') || item.title.toUpperCase().includes('SPREY DUBAI'))) {
-              continue;
-            }
 
             formatted.push({
               id: item.id,
-              title: item.title,
+              title: item.title, sku:item.sku, createdAt:item.created_at, featured:item.is_featured,
               seller: sellerName,
               sellerId: item.sellerId || item.seller_id,
               price: price,
               originalPrice: comparePrice,
               discount: discount,
-              rating: Number(item.rating || 4.5),
+              rating: Number(item.rating || 0),
               reviewsCount: Number(item.reviewsCount || item.reviews_count || 0),
               category: item.category || 'General',
               images: imagesArray,
@@ -165,7 +137,7 @@ export default function Home() {
               reviews: []
             });
           }
-          setDbProducts(formatted);
+          setDbProducts(formatted.sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
         }
       } catch (err) {
         console.error('Failed to fetch products on home:', err);
@@ -177,31 +149,29 @@ export default function Home() {
   }, []);
 
   const allProducts = useMemo(() => {
-    return [...mockProducts, ...dbProducts];
+    return dbProducts;
   }, [dbProducts]);
 
   // Auto scroll banners
   useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const timer = setInterval(() => {
       setActiveBanner((prev) => (prev + 1) % banners.length);
     }, 6000);
     return () => clearInterval(timer);
   }, []);
 
-  // Flash Sale Timer State
-  const [timeLeft, setTimeLeft] = useState({ hours: 14, minutes: 32, seconds: 45 });
+  const [discovery, setDiscovery] = useState<{best:string[]; trending:string[]; reviews:{id:string;rating:number;comment:string;product:{id:string;title:string}}[]}>({best:[],trending:[],reviews:[]});
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
-        if (prev.minutes > 0) return { ...prev, minutes: 59, seconds: 59 };
-        if (prev.hours > 0) return { hours: prev.hours - 1, minutes: 59, seconds: 59 };
-        return { hours: 0, minutes: 0, seconds: 0 };
-      });
-    }, 1000);
-    return () => clearInterval(timer);
+    const controller = new AbortController();
+    fetch('/api/catalogue/discovery',{signal:controller.signal}).then(async r => {
+      if (r.ok) setDiscovery(await r.json());
+    }).catch(() => {});
+    return () => controller.abort();
   }, []);
-
+  const ranked = (ids:string[]) => ids.flatMap(id => allProducts.find(p=>p.id===id) || []).slice(0,4);
+  const deals = allProducts.filter(p => p.discount > 0 && p.stockCount > 0).sort((a,b)=>b.discount-a.discount);
+  const featured = allProducts.filter(p=>p.featured);
   // FAQ Accordion State
   const [faqActive, setFaqActive] = useState<number | null>(null);
   const toggleFaq = (index: number) => {
@@ -214,9 +184,15 @@ export default function Home() {
   const [contactMsg, setContactMsg] = useState('');
   const [contactSent, setContactSent] = useState(false);
 
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const [contactError, setContactError] = useState('');
+  const [sending, setSending] = useState(false);
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (contactName && contactEmail && contactMsg) {
+    if (sending || !contactName || !contactEmail || !contactMsg) return;
+    setSending(true); setContactError(''); setContactSent(false);
+    try {
+      const r = await fetch('/api/contact/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:contactName,email:contactEmail,message:contactMsg})});
+      if (!r.ok) throw new Error();
       setContactSent(true);
       addNotification(
         'Message Submitted',
@@ -227,7 +203,8 @@ export default function Home() {
       setContactEmail('');
       setContactMsg('');
       setTimeout(() => setContactSent(false), 5000);
-    }
+    } catch {setContactError('Your message could not be sent. Please try again.');}
+    finally {setSending(false);}
   };
 
   // Categories icons list mapping
@@ -310,6 +287,7 @@ export default function Home() {
           {banners.map((_, idx) => (
             <button
               key={idx}
+              aria-label={`Show promotion ${idx + 1}`}
               onClick={() => setActiveBanner(idx)}
               className={`w-3 h-3 rounded-full transition-all ${idx === activeBanner ? 'bg-brand-orange w-8' : 'bg-white/40'}`}
             />
@@ -324,11 +302,11 @@ export default function Home() {
             <h2 className="text-2xl sm:text-3xl font-extrabold text-brand-navy dark:text-white mb-2.5">
               Shop by Category
             </h2>
-            <p className="text-gray-500 dark:text-gray-400 text-xs">Explore products across our 12 dedicated commerce categories</p>
+            <p className="text-gray-500 dark:text-gray-400 text-xs">Explore categories with published products</p>
           </div>
           
           <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-4">
-            {CATEGORIES_LIST.map((cat) => (
+            {[...new Set(allProducts.map(p=>p.category))].map((cat) => (
               <Link
                 key={cat}
                 to={`/products?category=${encodeURIComponent(cat)}`}
@@ -344,8 +322,13 @@ export default function Home() {
         </div>
       </section>
 
+      <section aria-label="Shop by budget" className="mx-auto max-w-7xl px-6 py-8">
+        <h2 className="mb-4 text-xl font-bold">Shop by budget</h2>
+        <div className="flex flex-wrap gap-3">{[49,99,199,299,499].map(n=><Link className="rounded-full border px-4 py-2" key={n} to={`/products?under=${n}`}>Under ₹{n}</Link>)}
+        <Link className="rounded-full border px-4 py-2" to="/products?above=499">Above ₹499</Link></div>
+      </section>
       {/* 3. TRENDING PRODUCTS */}
-      <section className="py-14 bg-gray-50/50 dark:bg-brand-navy/10">
+      {ranked(discovery.trending).length > 0 && <section className="py-14 bg-gray-50/50 dark:bg-brand-navy/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-baseline mb-8">
             <h3 className="text-xl sm:text-2xl font-extrabold text-brand-navy dark:text-white border-l-4 border-brand-orange pl-3">
@@ -358,13 +341,13 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {allProducts.slice(0, 4).map((p) => (
+            {ranked(discovery.trending).map((p) => (
               <div
                 key={p.id}
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-orange text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md flex items-center gap-1">
                     <Flame size={10} className="fill-white" />
                     Trending
@@ -381,17 +364,17 @@ export default function Home() {
                     <span className="font-extrabold text-sm text-brand-navy dark:text-brand-orange">
                       ₹{p.price.toLocaleString('en-IN')}
                     </span>
-                    <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>
+                    {p.discount > 0 && <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>}
                   </div>
                 </div>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 4. BEST SELLERS */}
-      <section className="py-14 bg-white dark:bg-brand-navy-dark">
+      {ranked(discovery.best).length > 0 && <section className="py-14 bg-white dark:bg-brand-navy-dark">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-baseline mb-8">
             <h3 className="text-xl sm:text-2xl font-extrabold text-brand-navy dark:text-white border-l-4 border-brand-orange pl-3">
@@ -404,13 +387,13 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {allProducts.slice(4, 8).map((p) => (
+            {ranked(discovery.best).map((p) => (
               <div
                 key={p.id}
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-gold text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md flex items-center gap-1">
                     <Award size={10} className="fill-white" />
                     Best Seller
@@ -430,17 +413,17 @@ export default function Home() {
                     <span className="font-extrabold text-sm text-brand-navy dark:text-brand-orange">
                       ₹{p.price.toLocaleString('en-IN')}
                     </span>
-                    <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>
+                    {p.discount > 0 && <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>}
                   </div>
                 </div>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 5. FLASH SALE SECTION */}
-      <section className="py-12 bg-gradient-to-r from-brand-orange to-amber-500 text-white">
+      {deals.length > 0 && <section className="py-12 bg-gradient-to-r from-brand-orange to-amber-500 text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row items-center justify-between gap-6 mb-8">
             <div className="flex items-center gap-3">
@@ -448,33 +431,16 @@ export default function Home() {
                 <Zap size={28} className="fill-white text-white animate-pulse" />
               </div>
               <div>
-                <h3 className="text-xl sm:text-2xl font-black uppercase tracking-wider">Mega Flash Sale</h3>
-                <p className="text-xs text-orange-100">Festive discounts, limited inventory stocks only!</p>
+                <h3 className="text-xl sm:text-2xl font-black uppercase tracking-wider">Catalogue offers</h3>
+                <p className="text-xs text-orange-100">In-stock products priced below their listed MRP.</p>
               </div>
             </div>
             
-            {/* Live Ticking Countdown Timer */}
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs uppercase font-extrabold tracking-wider text-orange-150 mr-1.5">Ending In:</span>
-              <div className="bg-brand-navy px-3 py-1.5 rounded-lg text-center shadow">
-                <span className="text-base font-black font-mono">{timeLeft.hours.toString().padStart(2, '0')}</span>
-                <span className="text-[8px] uppercase tracking-wide block font-semibold text-gray-300">Hrs</span>
-              </div>
-              <span className="text-lg font-black">:</span>
-              <div className="bg-brand-navy px-3 py-1.5 rounded-lg text-center shadow">
-                <span className="text-base font-black font-mono">{timeLeft.minutes.toString().padStart(2, '0')}</span>
-                <span className="text-[8px] uppercase tracking-wide block font-semibold text-gray-300">Min</span>
-              </div>
-              <span className="text-lg font-black">:</span>
-              <div className="bg-brand-navy px-3 py-1.5 rounded-lg text-center shadow">
-                <span className="text-base font-black font-mono text-brand-orange">{timeLeft.seconds.toString().padStart(2, '0')}</span>
-                <span className="text-[8px] uppercase tracking-wide block font-semibold text-gray-300">Sec</span>
-              </div>
-            </div>
+
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 text-gray-800">
-            {allProducts.slice(8, 12).map((p) => {
+            {deals.slice(0,4).map((p) => {
               // Real stock from the product row. This used to be
               // `Math.floor(2 + Math.random() * 8)`, which re-rolled a fake
               // "Only N items left!" scarcity message on every render and had
@@ -486,7 +452,7 @@ export default function Home() {
                   className="bg-white rounded-2xl overflow-hidden p-4 shadow-md flex flex-col justify-between h-full space-y-3.5 relative border border-white/10"
                 >
                   <div className="aspect-square bg-gray-50 rounded-xl overflow-hidden relative">
-                    <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover" />
+                    <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover" />
                     <span className="absolute top-2 left-2 bg-red-600 text-white text-[9px] font-black px-2 py-0.5 rounded">
                       -{p.discount}% OFF
                     </span>
@@ -498,7 +464,7 @@ export default function Home() {
                       </Link>
                       <div className="flex items-baseline gap-2 mt-1.5">
                         <span className="font-extrabold text-sm text-brand-navy">₹{p.price}</span>
-                        <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice}</span>
+                        {p.discount > 0 && <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice}</span>}
                       </div>
                     </div>
                     {/* Stock remaining bar, driven by the real inventory figure.
@@ -537,20 +503,18 @@ export default function Home() {
             })}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 6. FEATURED BRANDS */}
       <section className="py-10 bg-white dark:bg-brand-navy-dark border-b border-gray-150/40 dark:border-brand-navy-light/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-6">
-            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block">Partnerships</span>
-            <h4 className="text-sm font-extrabold text-gray-600 dark:text-gray-400 uppercase mt-1">Featured Indian Brands</h4>
+            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block">Marketplace</span>
+            <h4 className="text-sm font-extrabold text-gray-600 dark:text-gray-400 uppercase mt-1">Explore seller stores</h4>
           </div>
           <div className="flex flex-wrap justify-center items-center gap-8 md:gap-14 opacity-60 grayscale hover:grayscale-0 transition-all">
-            {['Swadeshi Farms', 'Tantra Sound', 'Vajra Sports', 'Shiva Designs', 'Swadeshi Veda', 'Vidya Books'].map((brand, idx) => (
-              <span key={idx} className="font-black tracking-wider text-sm sm:text-base text-gray-500 dark:text-gray-300">
-                {brand}
-              </span>
+            {[...new Map(allProducts.filter(p=>p.seller).map(p=>[p.sellerId,p])).values()].slice(0,8).map(p=>(
+              <Link key={p.sellerId} to={`/store/${p.sellerId}`} className="font-bold">{p.seller}</Link>
             ))}
           </div>
         </div>
@@ -570,13 +534,13 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {allProducts.slice(12, 16).map((p) => (
+            {allProducts.slice(0,4).map((p) => (
               <div
                 key={p.id}
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-navy text-white text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md">
                     New
                   </span>
@@ -592,7 +556,7 @@ export default function Home() {
                     <span className="font-extrabold text-sm text-brand-navy dark:text-brand-orange">
                       ₹{p.price.toLocaleString('en-IN')}
                     </span>
-                    <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>
+                    {p.discount > 0 && <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>}
                   </div>
                 </div>
               </div>
@@ -602,27 +566,27 @@ export default function Home() {
       </section>
 
       {/* 8. RECOMMENDED PRODUCTS (AI CUSTOM FEED) */}
-      <section className="py-14 bg-white dark:bg-brand-navy-dark">
+      {featured.length > 0 && <section className="py-14 bg-white dark:bg-brand-navy-dark">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-baseline mb-8">
             <h3 className="text-xl sm:text-2xl font-extrabold text-brand-navy dark:text-white border-l-4 border-brand-orange pl-3 flex items-center gap-1.5">
               <Sparkles size={18} className="text-brand-orange animate-pulse" />
-              AI Personalized Feed
+              Featured selections
             </h3>
-            <span className="text-[10px] text-gray-400 font-semibold dark:text-gray-500">Based on your activity</span>
+            <span className="text-[10px] text-gray-400 font-semibold dark:text-gray-500">Selected by ShopTantra</span>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {allProducts.slice(16, 20).map((p) => (
+            {featured.slice(0,4).map((p) => (
               <div
                 key={p.id}
                 className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark relative overflow-hidden">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductPhoto src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <span className="absolute top-3 left-3 bg-brand-orange/10 text-brand-orange text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md flex items-center gap-1">
                     <Sparkles size={10} className="fill-brand-orange" />
-                    AI Pick
+                    Featured
                   </span>
                 </div>
                 <div className="p-4 flex-grow flex flex-col justify-between space-y-3">
@@ -636,48 +600,44 @@ export default function Home() {
                     <span className="font-extrabold text-sm text-brand-navy dark:text-brand-orange">
                       ₹{p.price.toLocaleString('en-IN')}
                     </span>
-                    <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>
+                    {p.discount > 0 && <span className="text-[10px] text-gray-400 line-through">₹{p.originalPrice.toLocaleString('en-IN')}</span>}
                   </div>
                 </div>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 9. CUSTOMER REVIEWS */}
-      <section className="py-14 bg-gray-50/50 dark:bg-brand-navy/10">
+      {discovery.reviews.length > 0 && <section className="py-14 bg-gray-50/50 dark:bg-brand-navy/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-xl mx-auto mb-10">
             <h2 className="text-2xl sm:text-3xl font-extrabold text-brand-navy dark:text-white mb-2">
               Voice of the Community
             </h2>
-            <p className="text-gray-500 dark:text-gray-400 text-xs">Read verified customer reviews from across the country</p>
+            <p className="text-gray-500 dark:text-gray-400 text-xs">Recent approved product reviews</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {[
-              { name: 'Dr. Ramesh Nair', role: 'Buyer (Ayurveda)', text: 'KSM-66 Ashwagandha is absolutely genuine. I am experiencing massive improvements in stress levels and sleep quality.', rating: 5, location: 'Kochi, Kerala' },
-              { name: 'Kavita Patel', role: 'Buyer (Fashion)', text: ' Kurta Fabric feels like authentic cotton. The embroidery work is top-tier. Very happy with the shipping updates.', rating: 5, location: 'Ahmedabad, Gujarat' },
-              { name: 'Aakash Malhotra', role: 'Buyer (Electronics)', text: 'Ordered the TantraSound Pro ANC. Battery life is incredible. Recharged only once in 2 weeks! AWB tracking was smooth.', rating: 4, location: 'Delhi NCR' }
-            ].map((rev, idx) => (
+            {discovery.reviews.map((rev, idx) => (
               <div key={idx} className="bg-white dark:bg-brand-navy p-6 rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 shadow-xs space-y-4">
                 <div className="flex items-center gap-1.5">{ratingStars(rev.rating)}</div>
                 <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed italic">
-                  "{rev.text}"
+                  “{rev.comment}”
                 </p>
                 <div className="border-t border-gray-50 dark:border-brand-navy-light/5 pt-3 flex justify-between items-center text-[10.5px]">
                   <div>
-                    <span className="font-bold text-gray-800 dark:text-gray-200 block">{rev.name}</span>
-                    <span className="text-gray-400">{rev.role}</span>
+                    <span className="font-bold text-gray-800 dark:text-gray-200 block"><Link to={`/product/${rev.product.id}`}>{rev.product.title}</Link></span>
+                    <span className="text-gray-400">Customer review</span>
                   </div>
-                  <span className="text-brand-orange font-bold">{rev.location}</span>
+                  <span className="text-brand-orange font-bold"></span>
                 </div>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* 10. DOWNLOAD MOBILE APP SECTION */}
       <section className="py-14 bg-white dark:bg-brand-navy-dark">
@@ -720,10 +680,10 @@ export default function Home() {
       {/* 11. NEWSLETTER SUBSCRIPTION (FOOTER INCLUDED, BUT ADD PROMO BLOCK HERE) */}
       <section className="py-12 bg-gray-50/50 dark:bg-brand-navy/10 border-t border-b border-gray-150/40 dark:border-brand-navy-light/10">
         <div className="max-w-4xl mx-auto px-4 text-center space-y-4">
-          <span className="text-[10px] font-bold text-brand-orange uppercase tracking-wider block">First Purchase Discount</span>
+          <span className="text-[10px] font-bold text-brand-orange uppercase tracking-wider block">Marketplace newsletter</span>
           <h3 className="text-xl sm:text-2xl font-black text-brand-navy dark:text-white">Join the SHOPTANTRA Circle</h3>
           <p className="text-xs text-gray-500 max-w-md mx-auto">
-            Subscribe below in our footer to receive a flat **20% OFF coupon** (`WELCOME`) automatically added to your notification drawer!
+            Subscribe in the footer for marketplace news and offers.
           </p>
         </div>
       </section>
@@ -819,6 +779,7 @@ export default function Home() {
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Have an issue with shipping or payment? Write to us.</p>
                 </div>
 
+                {contactError && <p role="alert">{contactError}</p>}
                 {contactSent && (
                   <div className="bg-green-50 dark:bg-green-950/20 text-green-600 dark:text-green-400 text-xs font-semibold p-4 rounded-xl flex items-center gap-2">
                     <Check size={18} />
@@ -863,10 +824,10 @@ export default function Home() {
                     />
                   </div>
                   <button
-                    type="submit"
+                    type="submit" disabled={sending}
                     className="bg-brand-navy hover:bg-brand-navy-light text-white font-bold py-3 px-6 rounded-xl text-xs flex items-center justify-center gap-2 shadow"
                   >
-                    Send Message
+                    {sending ? 'Sending…' : 'Send Message'}
                     <Send size={14} />
                   </button>
                 </form>

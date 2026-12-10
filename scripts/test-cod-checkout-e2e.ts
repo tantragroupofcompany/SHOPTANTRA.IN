@@ -57,10 +57,10 @@ const ORDER_DATA = (buyerId: string, sellerId: string, productId: string) => ({
   buyerId,
   sellerId,
   subtotal: 499,
-  shippingAmount: 0,
-  taxAmount: 0,
+  shippingAmount: 60,
+  taxAmount: 89.82,
   discountAmount: 0,
-  totalAmount: 499,
+  totalAmount: 648.82,
   items: [{ productId, title: 'E2E Test Product', price: 499, quantity: 1, category: 'Beauty' }],
   shippingAddress: { addressLine1: '1 Buyer Street', city: 'Bengaluru', state: 'Karnataka', pincode: '560001' },
 });
@@ -105,7 +105,7 @@ async function main() {
     result = await processVerifiedOrder({
       gateway: 'COD',
       transactionReference: 'txn_cod_e2e_1',
-      amount: 499,
+      amount: 648.82,
       method: 'COD',
       // This is EXACTLY the shape the COD checkout route sends. The old code
       // wrote `gatewayLogs: gatewayLogs || { verifiedAt }` — a raw object.
@@ -143,7 +143,7 @@ async function main() {
   console.log('\n[4] The rest of the ledger was written');
   const commission = await prisma.commission.findFirst({ where: { orderId: order.id } });
   check('the commission row exists', !!commission);
-  check('the commission is 10% of 499 = 49.9', Math.abs((commission?.commissionAmount || 0) - 49.9) < 0.01, String(commission?.commissionAmount));
+  check('the commission is 10% of 648.82 = 64.88', Math.abs((commission?.commissionAmount || 0) - 64.88) < 0.01, String(commission?.commissionAmount));
   check('the COD commission is PENDING', commission?.status === 'PENDING', String(commission?.status));
 
   const wallet = await prisma.vendorWallet.findFirst({ where: { sellerId: seller.id } });
@@ -167,7 +167,7 @@ async function main() {
     dupe = await processVerifiedOrder({
       gateway: 'COD',
       transactionReference: 'txn_cod_e2e_1',
-      amount: 499,
+      amount: 648.82,
       method: 'COD',
       orderData: ORDER_DATA(buyer.id, seller.id, product.id),
     });
@@ -183,6 +183,26 @@ async function main() {
   check('the duplicate was reported as already processed', dupe?.alreadyProcessed === true || dupe?.data?.order?.id === order.id, JSON.stringify(dupe).slice(0, 200));
   const stockAfterDupe = await prisma.product.findUnique({ where: { id: product.id } });
   check('the stock was NOT decremented twice (still 9)', stockAfterDupe?.stock === 9, String(stockAfterDupe?.stock));
+
+  const secondUser = await prisma.user.create({data:{email:'second-store@example.test', password:'!',role:'SELLER'}});
+  const secondStore = await prisma.seller.create({data:{userId:secondUser.id, storeName:'Second Store', status:'ACTIVE'}});
+  const secondProduct = await prisma.product.create({data:{sellerId:secondStore.id, title:'Second product', stock:2,
+    category:'Beauty', price:100, status:'ACTIVE'}});
+  const grouped = {...ORDER_DATA(buyer.id, seller.id, product.id), subtotal:599, shippingAmount:120, taxAmount:107.82,
+    totalAmount:826.82, items:[...ORDER_DATA(buyer.id, seller.id, product.id).items,
+      {productId:secondProduct.id, title:'ignored', price:0, category:'Beauty', quantity:1}]};
+  const groupRequest = {gateway:'COD' as const, method:'COD', transactionReference:'txn_cod_group', amount:826.82, orderData:grouped};
+  let refused = false;
+  try {await processVerifiedOrder({...groupRequest, amount:719, orderData:{...grouped, taxAmount:0,totalAmount:719}});}
+  catch {refused = true;}
+  check('stale or tampered COD quote leaves stock and orders unchanged', refused && await prisma.order.count() === 1 &&
+    (await prisma.product.findUniqueOrThrow({where:{id:secondProduct.id}})).stock === 2);
+  const groupedResult = await processVerifiedOrder(groupRequest);
+  const splitOrders = await prisma.order.findMany({where:{checkoutGroupId:groupedResult.data.order.checkoutGroupId}, include:{items:true}});
+  check('multi-seller COD creates two seller orders with the exact quoted total',
+    splitOrders.length === 2 && Math.round(splitOrders.reduce((sum,o) => sum + o.totalAmount,0)*100) === 82682);
+  check('each seller receives only their own item', splitOrders.every(o => o.items.length === 1 &&
+    o.items[0].productId === (o.sellerId === seller.id ? product.id : secondProduct.id)));
 
   console.log(`\nEnd-to-end COD suite: ${passed} passed, ${failed} failed`);
   console.log(`RESULT: ${failed === 0 ? 'PASS' : 'FAIL'}`);

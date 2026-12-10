@@ -64,8 +64,6 @@ export default function RootLayout({
             `,
           }}
         />
-        {/* Razorpay Script */}
-        <script src="https://checkout.razorpay.com/v1/checkout.js" async defer></script>
         {/* Load Inter and Outfit fonts */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

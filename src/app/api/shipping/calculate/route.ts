@@ -20,14 +20,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const { cartItems, deliveryPincode } = body || {};
+    const { cartItems, deliveryPincode, paymentMode = 'PREPAID' } = body || {};
 
     if (!cartItems || !Array.isArray(cartItems) || cartItems.length === 0) {
       return NextResponse.json({ error: 'Cart items are required.' }, { status: 400 });
     }
 
-    if (!deliveryPincode) {
-      return NextResponse.json({ error: 'Delivery pincode is required.' }, { status: 400 });
+    if (!['PREPAID', 'COD'].includes(paymentMode) || !/^\d{6}$/.test(deliveryPincode || '')) {
+      return NextResponse.json({ error: 'Choose a payment method and enter a valid delivery pincode.' }, { status: 400 });
     }
 
     let totalWeight = 0;
@@ -36,6 +36,9 @@ export async function POST(request: Request) {
     const courierOptionsMap: Record<string, { rate: number; days: number; name: string }> = {};
 
     for (const item of cartItems) {
+      if (!Number.isSafeInteger(item?.quantity) || item.quantity < 1) {
+        return NextResponse.json({error:'Invalid cart quantity.'},{status:400});
+      }
       const dbProduct = await prisma.product.findUnique({
         where: { id: item.productId || item.product?.id },
         include: {
@@ -61,14 +64,16 @@ export async function POST(request: Request) {
       totalWeight += weight;
 
       // Query rates for this item segment
-      const rates = await MasterCourierService.calculateRates(
+      const estimates = await MasterCourierService.calculateRates(
         originPincode,
         deliveryPincode,
         weight,
-        'COD',
+        paymentMode,
         dbProduct.price * item.quantity
       );
 
+      const rates = paymentMode === 'COD' ? estimates.filter(rate => rate.isCodSupported) : estimates;
+      if (!rates.length) return NextResponse.json({error:'Delivery unavailable for this payment method.'},{status:409});
       // Accumulate segment costs to get the total shipping charge
       if (rates && rates.length > 0) {
         // `calculateRates()` is ordered cheapest-tier first (SXP_ECONOMY), so

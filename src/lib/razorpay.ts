@@ -1,3 +1,5 @@
+import { percentOfInr } from './money';
+import { razorpayEnvironmentMatches } from './razorpayMode';
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { prisma } from './prisma';
@@ -29,7 +31,7 @@ export interface RazorpayClientConfig {
 export function getRazorpayConfig(): RazorpayClientConfig | null {
   const keyId = String(process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (!keyId || !keySecret) {
+  if (!razorpayEnvironmentMatches(keyId) || !keySecret) {
     return null;
   }
   return {
@@ -218,12 +220,12 @@ export async function resolveServerDiscount(params: {
       if (subtotal < Number(dbCoupon.minSpend || 0)) {
         throw new Error(`Coupon "${normalizedCode}" requires a minimum spend of ₹${dbCoupon.minSpend}.`);
       }
-      if (dbCoupon.sellerId && sellerIds.length > 0 && !sellerIds.includes(dbCoupon.sellerId)) {
+      if (dbCoupon.sellerId && sellerIds.length > 0 && sellerIds.some(id => id !== dbCoupon.sellerId)) {
         throw new Error(`Coupon "${normalizedCode}" does not apply to items in your cart.`);
       }
       const computed =
         String(dbCoupon.discountType).toLowerCase() === 'percentage'
-          ? Math.round(subtotal * (Number(dbCoupon.discountValue) / 100))
+          ? percentOfInr(subtotal, Number(dbCoupon.discountValue))
           : round2(Math.min(subtotal, Number(dbCoupon.discountValue)));
       return { couponCode: normalizedCode, discountAmount: Math.min(subtotal, Math.max(0, computed)) };
     }
@@ -235,7 +237,7 @@ export async function resolveServerDiscount(params: {
   // 2. Fallback to built-in platform promo codes (matches AppContext.tsx)
   const promoPct = PLATFORM_PROMO_PERCENTS[normalizedCode];
   if (promoPct) {
-    const computed = Math.round(subtotal * (promoPct / 100));
+    const computed = percentOfInr(subtotal, promoPct);
     return { couponCode: normalizedCode, discountAmount: Math.min(subtotal, Math.max(0, computed)) };
   }
 
@@ -247,21 +249,16 @@ export async function resolveServerDiscount(params: {
  * to the target total (rounded to 2 decimal places).
  */
 export function allocateProportionally(total: number, weights: number[]): number[] {
-  if (weights.length === 0) return [];
-  if (weights.length === 1) return [round2(total)];
-  const weightSum = weights.reduce((acc, w) => acc + Math.max(0, w), 0);
-  if (weightSum <= 0) {
-    const even = round2(total / weights.length);
-    const arr = weights.map(() => even);
-    const diff = round2(total - arr.reduce((a, b) => a + b, 0));
-    arr[0] = round2(arr[0] + diff);
-    return arr;
-  }
-  const allocated = weights.map((w) => round2((total * Math.max(0, w)) / weightSum));
-  const allocatedSum = round2(allocated.reduce((a, b) => a + b, 0));
-  const remainder = round2(total - allocatedSum);
-  if (remainder !== 0) {
-    allocated[0] = round2(allocated[0] + remainder);
-  }
-  return allocated;
+  if (!weights.length) return [];
+  const paise = Math.round(round2(total) * 100);
+  const positive = weights.map(w => Math.max(0, w));
+  const sum = positive.reduce((a, b) => a + b, 0);
+  const shares = positive.map(w => Math.abs(paise) * (sum ? w / sum : 1 / weights.length));
+  const allocated = shares.map(Math.floor);
+  const remaining = Math.abs(paise) - allocated.reduce((a, b) => a + b, 0);
+  // Largest remainders get the spare paise; no seller absorbs everyone's rounding.
+  const priority = shares.map((s, i) => ({i, remainder: s - allocated[i]}))
+    .sort((a, b) => b.remainder - a.remainder || a.i - b.i);
+  for (const {i} of priority.slice(0, remaining)) allocated[i]++;
+  return allocated.map(n => n * Math.sign(paise) / 100);
 }

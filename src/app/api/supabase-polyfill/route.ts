@@ -1,3 +1,4 @@
+import { productImages as readProductImages } from '../../../lib/productImages';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma';
@@ -418,6 +419,18 @@ export async function POST(request: Request) {
     }
     const scopedFilters = owned.filters;
 
+    const scalar = (v: unknown) => v === null || ['string','number','boolean'].includes(typeof v);
+    if (!Array.isArray(scopedFilters) || scopedFilters.some(f => !f || typeof f.column !== 'string' ||
+        !['eq','neq','in','like'].includes(f.operator) || (f.operator === 'in'
+          ? !Array.isArray(f.value) || !f.value.every(scalar) : !scalar(f.value)))) {
+      return NextResponse.json({error:'Unsupported query filter.'}, {status:400});
+    }
+    const publicSellerColumns = ['id', 'store_name', 'status', 'city', 'state', 'business_type', 'rating', 'created_at'];
+    if (table === 'sellers' && !auth.isStaff &&
+        (scopedFilters.some(f => !publicSellerColumns.includes(f.column)) ||
+          (orderColumn && !publicSellerColumns.includes(orderColumn)))) {
+      return NextResponse.json({error: 'Unsupported store filter.'}, {status:400});
+    }
     const where: any = {};
     for (const filter of scopedFilters) {
       // The browser sends Supabase column names; translate them to the Prisma
@@ -490,10 +503,21 @@ export async function POST(request: Request) {
 
     if (action === 'select') {
       const options: any = { where };
+      if (table === 'reviews' && !auth.isStaff) {
+        options.where = {AND:[where, {status:{equals:'approved', mode:'insensitive'}}]};
+      }
+      if (table === 'products' && !auth.isStaff) {
+        options.where = {AND: [where, {status: {equals: 'ACTIVE', mode: 'insensitive'},
+          OR: [{approvalStatus:null}, {approvalStatus:''}, {approvalStatus:{equals:'APPROVED', mode:'insensitive'}}]}]};
+      }
 
       // Handle relations and joins requested by select query string
-      if (table === 'sellers') {
-        options.include = { pickupAddress: true };
+      if (table === 'products') {
+        options.include = {seller:{select:{storeName:true}},reviews:{where:{status:{equals:'approved',mode:'insensitive'}},select:{rating:true}}};
+      } else if (table === 'sellers') {
+        if (auth.isStaff) options.include = { pickupAddress: true };
+        else options.select = {id:true, storeName:true, storeDescription:true, logoUrl:true, bannerUrl:true,
+          pickupAddress:{select:{city:true,state:true}}, businessType:true, city:true, state:true, status:true, createdAt:true, updatedAt:true};
       } else if (table === 'reviews') {
         options.include = { product: true, user: true };
       } else if (table === 'subscriptions') {
@@ -563,19 +587,21 @@ export async function POST(request: Request) {
             user_id: row.userId,
             store_name: row.storeName,
             store_description: row.storeDescription,
-            gst_number: row.gstNumber,
-            pan_number: row.panNumber,
-            bank_account_number: row.bankAccountNo,
-            bank_ifsc: row.bankIfsc,
-            bank_account_name: row.bankAccountName,
+            ...(auth.isStaff ? {
+              gst_number: row.gstNumber,
+              pan_number: row.panNumber,
+              bank_account_number: row.bankAccountNo,
+              bank_ifsc: row.bankIfsc,
+              bank_account_name: row.bankAccountName,
+              address: row.pickupAddress?.addressLine1 || '',
+              pincode: row.pickupAddress?.pincode || row.pincode || '',
+              commission_rate: row.commissionRate,
+            } : {}),
             store_logo_url: row.logoUrl,
             store_banner_url: row.bannerUrl,
             business_type: row.businessType,
-            address: row.pickupAddress?.addressLine1 || '',
             city: row.pickupAddress?.city || row.city || '',
             state: row.pickupAddress?.state || row.state || '',
-            pincode: row.pickupAddress?.pincode || row.pincode || '',
-            commission_rate: row.commissionRate,
             // A row written before defaults existed must not blank the whole
             // vendor list through a null dereference.
             status: (row.status || 'PENDING').toLowerCase(),
@@ -586,21 +612,7 @@ export async function POST(request: Request) {
 
         if (table === 'products') {
           // Parse image JSON to output matching product_images schema
-          let productImages: any[] = [];
-          if (row.images) {
-            try {
-              const imgs = JSON.parse(row.images);
-              productImages = imgs.map((img: any) => ({
-                url: img.url,
-                is_primary: img.isPrimary,
-              }));
-            } catch (e) {
-              console.warn('Failed to parse product images JSON:', e);
-            }
-          }
-          if (productImages.length === 0) {
-            productImages = [{ url: '/placeholder.jpg', is_primary: true }];
-          }
+          const productImages = readProductImages(row.images);
 
           return {
             id: row.id,
@@ -612,6 +624,11 @@ export async function POST(request: Request) {
             category: row.category,
             short_description: row.shortDescription,
             description: row.description,
+            store_name: row.seller?.storeName || '',
+            reviews_count: row.reviews?.length || 0,
+            rating: row.reviews?.length ? row.reviews.reduce((n:number, r:{rating:number}) => n+r.rating,0)/row.reviews.length : null,
+            video_url: row.videoUrl,
+            variants: row.variants,
             sku: row.sku,
             barcode: row.barcode,
             status: row.status,
@@ -629,6 +646,7 @@ export async function POST(request: Request) {
             is_featured: row.isFeatured ?? false,
             // Derived display field (the model stores the images JSON array).
             image_url: productImages.find((img: any) => img.is_primary)?.url || productImages[0]?.url || null,
+            images: productImages.map(image => image.url),
             product_images: productImages,
           };
         }
@@ -654,6 +672,7 @@ export async function POST(request: Request) {
             quantity: item.quantity,
             total: item.total,
             shipment_id: item.shipmentId,
+            image_url: readProductImages(item.product?.images)[0]?.url ?? null,
             sku: item.product?.sku || 'N/A',
           }));
 

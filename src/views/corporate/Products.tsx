@@ -1,3 +1,5 @@
+import { productImages } from '../../lib/productImages';
+import { ProductPhoto } from '../../components/ProductPhoto';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Package, RefreshCw, CheckCircle2, XCircle, Ban, RotateCcw, PackageX } from 'lucide-react';
@@ -142,6 +144,7 @@ export default function CorporateProducts() {
 {items.map((p) => (
                     <tr key={p.id} className="border-t border-gray-100 dark:border-brand-navy-light/10 hover:bg-gray-50 dark:hover:bg-brand-navy-light/20 transition">
                       <td className="px-4 py-3">
+                        <ProductPhoto src={productImages(p.images)[0]?.url} alt={p.title} className="w-16 h-16 object-contain" />
                         <p className="font-bold">{p.title}</p>
                         <p className="text-[10px] text-gray-400">{p.id.slice(0, 8)}…</p>
                       </td>

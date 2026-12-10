@@ -230,7 +230,7 @@ export function parseProviderResponse(raw: unknown): ParsedProviderResponse {
   const n = nested && typeof nested === 'object' ? nested : o;
   const str = (a: string, b?: string) => {
     const v = n[a] ?? (b ? n[b] : undefined) ?? o[a] ?? (b ? o[b] : undefined);
-    return v == null ? null : String(v);
+    return (typeof v === 'string' || typeof v === 'number') ? String(v).trim() || null : null;
   };
   const num = (a: string, b?: string) => {
     const v = n[a] ?? (b ? n[b] : undefined) ?? o[a] ?? (b ? o[b] : undefined);

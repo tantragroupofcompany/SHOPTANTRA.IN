@@ -141,9 +141,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Incorrect password. Please try again.' }, { status: 401 });
     }
 
+    // Check User.isActive flag (account enable/disable)
+    if (dbUser.isActive === false) {
+      logAuthError('ACCOUNT_BLOCKED', request, undefined, { stage: 'status_check', reason: 'user_deactivated', requestId });
+      return NextResponse.json({
+        error: 'This account has been deactivated. Contact support for assistance.',
+      }, { status: 403 });
+    }
+
     // 3b. When accountType is requested, verify the requested account exists for this identity
     if (accountType) {
       const wanted = String(accountType).toUpperCase();
+      if (!buildRoles(dbUser).includes(wanted.toLowerCase()) && wanted !== dbUser.role) {
+        return NextResponse.json({error:'This account type is not available for this login.'}, {status:403});
+      }
       if (wanted === 'SELLER' && !dbUser.sellerProfile) {
         return NextResponse.json({ error: 'No seller account is linked to this email address.' }, { status: 403 });
       }
@@ -157,14 +168,6 @@ export async function POST(request: Request) {
     //    PENDING / REJECTED / SUSPENDED / BLOCKED = LOGIN BLOCKED WITH CLEAR MESSAGE
     let effectiveRole: string = 'BUYER';
     if (dbUser.sellerProfile) {
-      // Check User.isActive flag (account enable/disable)
-      if (dbUser.isActive === false) {
-        logAuthError('ACCOUNT_BLOCKED', request, undefined, { stage: 'status_check', reason: 'user_deactivated', requestId });
-        return NextResponse.json({
-          error: 'This account has been deactivated. Contact support for assistance.',
-        }, { status: 403 });
-      }
-
       const sellerStatus = String(dbUser.sellerProfile.status || '').toUpperCase();
       const verificationStatus = String(dbUser.sellerProfile.verificationStatus || '').toUpperCase();
 
@@ -228,7 +231,7 @@ export async function POST(request: Request) {
       // Only ACTIVE or APPROVED sellers may log in
       if (sellerStatus === 'ACTIVE' || sellerStatus === 'APPROVED') {
         effectiveRole = 'SELLER';
-        if (dbUser.role !== 'SELLER') {
+        if (dbUser.role === 'BUYER') {
           try {
             await prisma.user.update({
               where: { id: dbUser.id },

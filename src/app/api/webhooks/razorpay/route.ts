@@ -6,7 +6,7 @@ import {
   recordRazorpayPaymentFailure,
 } from '../../../../lib/razorpayOrderService';
 import { syncRazorpayRefundEntity } from '../../../../lib/refundService';
-import { verifyRazorpayWebhookSignature } from '../../../../lib/razorpay';
+import { getRazorpayWebhookSecret, verifyRazorpayWebhookSignature } from '../../../../lib/razorpay';
 
 function extractPaymentEntity(payload: any): any | null {
   return payload?.payload?.payment?.entity || null;
@@ -16,24 +16,11 @@ function extractRefundEntity(payload: any): any | null {
   return payload?.payload?.refund?.entity || null;
 }
 
-function buildOrderDataFromPaymentEntity(paymentEntity: any, amount: number): any {
-  const notes = paymentEntity?.notes || {};
-  if (notes.orderData) {
-    try { return JSON.parse(notes.orderData); } catch { /* ignore malformed orderData */ }
-  }
-  return {
-    buyerId: 'guest_buyer', sellerId: 'seller_placeholder', subtotal: amount,
-    shippingAmount: 0, taxAmount: 0, discountAmount: 0, totalAmount: amount,
-    items: [{ productId: 'prod_placeholder', title: 'Product Purchase', price: amount, quantity: 1 }],
-    shippingAddress: { address: 'Address details from gateway', city: 'City', state: 'State', pincode: '000000' },
-  };
-}
-
 async function markWebhookEvent(eventId: string | undefined, status: 'PROCESSED' | 'FAILED' | 'IGNORED', errorMessage?: string) {
   if (!eventId) return;
   try {
-    await prisma.webhookEvent.update({
-      where: { eventId },
+    await prisma.webhookEvent.updateMany({
+      where: { eventId, ...(status === 'FAILED' ? {status:{notIn:['PROCESSED','IGNORED']}} : {}) },
       data: { status, errorMessage: errorMessage ?? null, processedAt: status === 'PROCESSED' || status === 'FAILED' ? new Date() : null },
     });
   } catch (e) { console.warn(`Failed to mark webhook event ${eventId} as ${status}:`, e); }
@@ -48,7 +35,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Signature header missing' }, { status: 400 });
     }
 
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    const secret = getRazorpayWebhookSecret();
     if (!secret) {
       return NextResponse.json({ error: 'Webhook verification failed: missing configuration' }, { status: 500 });
     }
@@ -59,7 +46,7 @@ export async function POST(request: Request) {
 
 
 
-    
+
     if (!isValid) {
       console.error('Invalid Razorpay webhook signature');
       return NextResponse.json({ error: 'Invalid signature verification' }, { status: 400 });
@@ -75,14 +62,14 @@ export async function POST(request: Request) {
 
     if (eventId) {
       const existing = await prisma.webhookEvent.findUnique({ where: { eventId } });
-      if (existing) {
+      if (existing?.status === 'PROCESSED' || existing?.status === 'IGNORED') {
         return NextResponse.json({
           success: true, message: `Event ${event} already processed`,
           alreadyProcessed: existing.status === 'PROCESSED', eventId,
         });
       }
-      await prisma.webhookEvent.create({
-        data: {
+      if (!existing) await prisma.webhookEvent.createMany({
+        skipDuplicates:true, data: {
           eventId, gateway: 'RAZORPAY', eventType: event,
           razorpayOrderId: extractPaymentEntity(payload)?.order_id || null,
           razorpayPaymentId: extractPaymentEntity(payload)?.id || null,
@@ -114,8 +101,9 @@ export async function POST(request: Request) {
           razorpaySignature: null, paymentEntity: pe, source: 'WEBHOOK',
           gatewayLogs: { event, payload, amount: pe.amount / 100, verifiedAt: new Date().toISOString() },
         });
+        if (!result) throw new Error('Pending order missing');
         await markWebhookEvent(eventId, 'PROCESSED');
-        return NextResponse.json({ success: true, message: `Event ${event} processed`, data: result });
+        return NextResponse.json({success:true});
       }
 
       if (event === 'payment.failed') {
@@ -141,8 +129,9 @@ export async function POST(request: Request) {
             razorpaySignature: null, paymentEntity: pe, source: 'WEBHOOK',
             gatewayLogs: { event, payload, amount: pe.amount / 100, verifiedAt: new Date().toISOString() },
           });
+          if (!result) throw new Error('Pending order missing');
           await markWebhookEvent(eventId, 'PROCESSED');
-          return NextResponse.json({ success: true, message: `Event ${event} processed`, data: result });
+          return NextResponse.json({success:true});
         }
         await markWebhookEvent(eventId, 'PROCESSED');
         return NextResponse.json({ success: true, message: `Event ${event} processed (no payment entity)` });
@@ -168,11 +157,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, message: `Event ${event} ignored` });
     } catch (dispatchError: any) {
       if (eventId) { await markWebhookEvent(eventId, 'FAILED', dispatchError?.message || 'Dispatch error'); }
-      console.error(`Error dispatching webhook event ${event}:`, dispatchError);
-      return NextResponse.json({ error: `Event processing failed: ${dispatchError?.message || 'Unknown error'}` }, { status: 500 });
+      console.error(`Error dispatching webhook event ${event}:`, dispatchError?.name);
+      return NextResponse.json({ error: 'Event processing failed' }, { status: 500 });
     }
   } catch (error: any) {
     console.error('Error processing Razorpay webhook:', error);
-    return NextResponse.json({ error: error.message || 'Webhook parsing failed' }, { status: 500 });
+    return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 });
   }
 }

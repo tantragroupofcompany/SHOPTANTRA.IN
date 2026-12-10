@@ -1,7 +1,9 @@
+import { ProductPhoto } from '../components/ProductPhoto';
+import { cataloguePhotos } from '../lib/productImages';
 import { useState, useMemo, useEffect } from 'react';
 import { Heart, Star, Search, ChevronDown, Sparkles } from 'lucide-react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
-import { mockProducts, CATEGORIES_LIST, Product } from '../data/products';
+import { CATEGORIES_LIST, Product } from '../data/products';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../lib/supabase';
 
@@ -32,20 +34,8 @@ export default function ProductsPage() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            let imagesArray: string[] = [];
-            if (item.images) {
-              try {
-                const parsed = typeof item.images === 'string' ? JSON.parse(item.images) : item.images;
-                imagesArray = Array.isArray(parsed) 
-                  ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                  : [];
-              } catch (e) {
-                console.warn('Failed to parse catalog product images:', e);
-              }
-            }
-            if (imagesArray.length === 0) {
-              imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-            }
+            const imagesArray = cataloguePhotos(item);
+            if (!imagesArray.length) imagesArray.push('/product-unavailable.svg');
 
             let variants = { colors: [], sizes: [] };
             if (item.variants) {
@@ -65,38 +55,20 @@ export default function ProductsPage() {
               }
             }
 
-            // Get seller store name
-            let sellerName = 'Tantra Store';
-            try {
-              const { data: sellerData } = await supabase
-                .from('sellers')
-                .select('store_name')
-                .eq('id', item.sellerId || item.seller_id)
-                .single();
-              if (sellerData?.store_name) {
-                sellerName = sellerData.store_name;
-              }
-            } catch (e) {
-              console.warn('Failed to fetch catalog product seller:', e);
-            }
-
+            const sellerName = item.store_name || '';
             const price = Number(item.price);
-            const comparePrice = Number(item.comparePrice || item.compare_price || price * 1.3);
+            const comparePrice = Number(item.comparePrice || item.compare_price || price);
             const discount = comparePrice > price ? Math.round(((comparePrice - price) / comparePrice) * 100) : 0;
-
-            if (item.title && (item.title.toUpperCase().includes('FOREVER FACE WASH') || item.title.toUpperCase().includes('SPREY DUBAI'))) {
-              continue;
-            }
 
             formatted.push({
               id: item.id,
-              title: item.title,
+              title: item.title, sku:item.sku, createdAt:item.created_at, featured:item.is_featured,
               seller: sellerName,
               sellerId: item.sellerId || item.seller_id,
               price: price,
               originalPrice: comparePrice,
               discount: discount,
-              rating: Number(item.rating || 4.5),
+              rating: Number(item.rating || 0),
               reviewsCount: Number(item.reviewsCount || item.reviews_count || 0),
               category: item.category || 'General',
               images: imagesArray,
@@ -108,7 +80,7 @@ export default function ProductsPage() {
               reviews: []
             });
           }
-          setDbProducts(formatted);
+          setDbProducts(formatted.sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
         }
       } catch (err) {
         console.error('Failed to fetch products from DB:', err);
@@ -153,18 +125,21 @@ export default function ProductsPage() {
 
   // Filters calculation
   const allProducts = useMemo(() => {
-    return [...mockProducts, ...dbProducts];
+    return dbProducts;
   }, [dbProducts]);
 
   const filteredProducts = useMemo(() => {
     let result = [...allProducts];
+    const under = Number(searchParams.get('under')), above = Number(searchParams.get('above'));
+    if (under > 0) result = result.filter(p => p.price < under);
+    if (above > 0) result = result.filter(p => p.price > above);
 
     // Search query
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
       result = result.filter(
         (p) =>
-          p.title.toLowerCase().includes(query) ||
+          p.title.toLowerCase().includes(query) || (p.sku || '').toLowerCase().includes(query) || p.description.toLowerCase().includes(query) ||
           p.seller.toLowerCase().includes(query) ||
           p.category.toLowerCase().includes(query)
       );
@@ -172,7 +147,7 @@ export default function ProductsPage() {
 
     // Category
     if (selectedCategory !== 'All') {
-      result = result.filter((p) => p.category === selectedCategory);
+      result = result.filter((p) => p.category.trim().toLowerCase() === selectedCategory.trim().toLowerCase());
     }
 
     // Price
@@ -197,7 +172,7 @@ export default function ProductsPage() {
     }
 
     return result;
-  }, [allProducts, searchQuery, selectedCategory, selectedPrice, selectedRating, sortBy]);
+  }, [searchParams, allProducts, searchQuery, selectedCategory, selectedPrice, selectedRating, sortBy]);
 
   const itemsPerPage = 8;
   const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
@@ -252,7 +227,7 @@ export default function ProductsPage() {
             onChange={(e) => setSortBy(e.target.value)}
             className="bg-white dark:bg-brand-navy border border-gray-200 dark:border-brand-navy-light/25 text-gray-800 dark:text-gray-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-brand-orange"
           >
-            <option value="newest">Featured Arrivals</option>
+            <option value="newest">Newest arrivals</option>
             <option value="price-low">Price: Low to High</option>
             <option value="price-high">Price: High to Low</option>
             <option value="rating">Customer Rating</option>
@@ -293,7 +268,7 @@ export default function ProductsPage() {
 
                     {/* Image */}
                     <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
-                      <img
+                      <ProductPhoto
                         src={p.images[0]}
                         alt={p.title}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
