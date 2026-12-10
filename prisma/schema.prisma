@@ -155,6 +155,8 @@ model Product {
 model Order {
   id              String        @id @default(uuid())
   orderNumber     String        @unique
+  checkoutGroupId String?
+  razorpayOrderId String?
   buyerId         String
   buyer           User          @relation("BuyerOrders", fields: [buyerId], references: [id])
   sellerId        String?
@@ -162,6 +164,7 @@ model Order {
   status          String        @default("PENDING")
   paymentStatus   String        @default("PENDING")
   paymentMethod   String?
+  couponCode      String?
   subtotal        Float
   discountAmount  Float         @default(0)
   shippingAmount  Float         @default(0)
@@ -175,9 +178,13 @@ model Order {
   updatedAt       DateTime      @updatedAt
   items           OrderItem[]
   payments        Payment[]
+  refunds         Refund[]
   commission      Commission?
   settlement      SellerSettlement?
   shipments       Shipment[]
+
+  @@index([checkoutGroupId])
+  @@index([razorpayOrderId])
 }
 
 model OrderItem {
@@ -195,24 +202,85 @@ model OrderItem {
 }
 
 model Payment {
-  id                String        @id @default(uuid())
-  orderId           String
-  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  settlement        SellerSettlement?
-  gateway           String        @default("RAZORPAY")
-  amount            Float
-  status            String        @default("PENDING")
-  method            String?
-  gatewayLogs       String?
-  webhookVerified   Boolean       @default(false)
-  platformAmount    Float         @default(0)
-  sellerTransferAmount Float      @default(0)
-  transactionReference String?     @unique
-  razorpayOrderId   String?       @unique
-  razorpayPaymentId String?       @unique
-  razorpaySignature String?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  id                   String        @id @default(uuid())
+  orderId              String
+  order                Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  settlement           SellerSettlement?
+  refunds              Refund[]
+  gateway              String        @default("RAZORPAY")
+  amount               Float
+  currency             String        @default("INR")
+  status               String        @default("PENDING")
+  method               String?
+  methodDetails        String?
+  gatewayLogs          String?
+  webhookVerified      Boolean       @default(false)
+  platformAmount       Float         @default(0)
+  sellerTransferAmount Float         @default(0)
+  refundedAmount       Float         @default(0)
+  refundStatus         String?
+  idempotencyKey       String?       @unique
+  checkoutGroupId      String?
+  transactionReference String?       @unique
+  razorpayOrderId      String?
+  razorpayPaymentId    String?
+  razorpaySignature    String?
+  failureCode          String?
+  failureReason        String?
+  authorizedAt         DateTime?
+  capturedAt           DateTime?
+  failedAt             DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  @@index([razorpayOrderId])
+  @@index([razorpayPaymentId])
+  @@index([checkoutGroupId])
+  @@unique([orderId, razorpayPaymentId])
+}
+
+model Refund {
+  id               String    @id @default(uuid())
+  orderId          String
+  order            Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  paymentId        String
+  payment          Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  razorpayRefundId String?   @unique
+  amount           Float
+  currency         String    @default("INR")
+  status           String    @default("PENDING") // PENDING, PROCESSED, FAILED
+  speed            String    @default("normal")  // normal, optimum
+  reason           String?
+  notes            String?
+  initiatedBy      String?
+  failureReason    String?
+  processedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([orderId])
+  @@index([paymentId])
+  @@index([status])
+}
+
+model WebhookEvent {
+  id                String    @id @default(uuid())
+  eventId           String    @unique
+  gateway           String    @default("RAZORPAY")
+  eventType         String
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  razorpayRefundId  String?
+  signatureVerified Boolean   @default(false)
+  status            String    @default("RECEIVED") // RECEIVED, PROCESSED, IGNORED, FAILED
+  payload           String?
+  errorMessage      String?
+  processedAt       DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([eventType])
+  @@index([razorpayOrderId])
+  @@index([razorpayPaymentId])
 }
 
 model Commission {
@@ -260,6 +328,8 @@ model SellerSettlement {
   commissionPercent Float
   commissionAmount Float
   sellerAmount     Float
+  refundAdjustment Float    @default(0)
+  netSellerAmount  Float?
   transferId       String?
   status           String   @default("PENDING") // PENDING, PROCESSING, TRANSFERRED, FAILED, CANCELLED
   failureReason    String?

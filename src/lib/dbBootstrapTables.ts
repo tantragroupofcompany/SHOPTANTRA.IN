@@ -89,6 +89,49 @@ export async function ensureMarketplaceTables(): Promise<void> {
       ALTER TABLE "Review" ADD CONSTRAINT "Review_productId_userId_key" UNIQUE ("productId", "userId");
     END IF;
   END $$;`,
+  // --- Refund & WebhookEvent tables (Enterprise Razorpay Gateway) ---
+  `CREATE TABLE IF NOT EXISTS "Refund" (
+      "id" TEXT NOT NULL,
+      "orderId" TEXT NOT NULL,
+      "paymentId" TEXT NOT NULL,
+      "razorpayRefundId" TEXT,
+      "amount" DOUBLE PRECISION NOT NULL,
+      "currency" TEXT NOT NULL DEFAULT 'INR',
+      "status" TEXT NOT NULL DEFAULT 'PENDING',
+      "speed" TEXT NOT NULL DEFAULT 'normal',
+      "reason" TEXT,
+      "notes" TEXT,
+      "initiatedBy" TEXT,
+      "failureReason" TEXT,
+      "processedAt" TIMESTAMP(3),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "Refund_pkey" PRIMARY KEY ("id")
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "Refund_razorpayRefundId_key" ON "Refund"("razorpayRefundId")`,
+  `CREATE INDEX IF NOT EXISTS "Refund_orderId_idx" ON "Refund"("orderId")`,
+  `CREATE INDEX IF NOT EXISTS "Refund_paymentId_idx" ON "Refund"("paymentId")`,
+  `CREATE INDEX IF NOT EXISTS "Refund_status_idx" ON "Refund"("status")`,
+  `CREATE TABLE IF NOT EXISTS "WebhookEvent" (
+      "id" TEXT NOT NULL,
+      "eventId" TEXT NOT NULL,
+      "gateway" TEXT NOT NULL DEFAULT 'RAZORPAY',
+      "eventType" TEXT NOT NULL,
+      "razorpayOrderId" TEXT,
+      "razorpayPaymentId" TEXT,
+      "razorpayRefundId" TEXT,
+      "signatureVerified" BOOLEAN NOT NULL DEFAULT false,
+      "status" TEXT NOT NULL DEFAULT 'RECEIVED',
+      "payload" TEXT,
+      "errorMessage" TEXT,
+      "processedAt" TIMESTAMP(3),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "WebhookEvent_pkey" PRIMARY KEY ("id")
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "WebhookEvent_eventId_key" ON "WebhookEvent"("eventId")`,
+  `CREATE INDEX IF NOT EXISTS "WebhookEvent_eventType_idx" ON "WebhookEvent"("eventType")`,
+  `CREATE INDEX IF NOT EXISTS "WebhookEvent_razorpayOrderId_idx" ON "WebhookEvent"("razorpayOrderId")`,
+  `CREATE INDEX IF NOT EXISTS "WebhookEvent_razorpayPaymentId_idx" ON "WebhookEvent"("razorpayPaymentId")`,
 ];
 
   for (const sql of statements) {
@@ -114,6 +157,14 @@ export async function ensureMarketplaceTables(): Promise<void> {
           IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'SellerSettlement_paymentId_fkey') THEN
               ALTER TABLE "SellerSettlement" ADD CONSTRAINT "SellerSettlement_paymentId_fkey"
                   FOREIGN KEY ("paymentId") REFERENCES "Payment"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+          END IF;
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'Refund_orderId_fkey') THEN
+              ALTER TABLE "Refund" ADD CONSTRAINT "Refund_orderId_fkey"
+                  FOREIGN KEY ("orderId") REFERENCES "Order"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+          END IF;
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'Refund_paymentId_fkey') THEN
+              ALTER TABLE "Refund" ADD CONSTRAINT "Refund_paymentId_fkey"
+                  FOREIGN KEY ("paymentId") REFERENCES "Payment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
           END IF;
       END $$;
     `);
