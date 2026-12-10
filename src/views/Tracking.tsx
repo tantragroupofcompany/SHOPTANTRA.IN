@@ -240,7 +240,7 @@ export default function Tracking() {
                 {(!shipment.updates || shipment.updates.length === 0) ? (
                   <p className="text-gray-400 text-xs pl-6">No checkpoints recorded yet. Shipping label generated.</p>
                 ) : (
-                  <div className="relative border-l-2 border-gray-100 ml-3 pl-6 space-y-6">
+                  <div className="market-sequence relative border-l-2 border-gray-100 ml-3 pl-6 space-y-6">
                     {shipment.updates.map((update: TrackingMilestone, idx: number) => (
                       <div key={update.id || idx} className="relative">
                         <span className={`absolute -left-[31px] top-0.5 rounded-full p-0.5 bg-white border-2 ${idx === 0 ? 'border-orange-500 text-orange-500' : 'border-gray-300 text-gray-400'}`}>
@@ -324,7 +324,7 @@ export default function Tracking() {
                     <Package size={16} className="text-orange-500" />
                     Delivery Journey Timeline
                   </h3>
-                  <div className="relative border-l-2 border-gray-100 ml-3 pl-6 space-y-6">
+                  <div className="market-sequence relative border-l-2 border-gray-100 ml-3 pl-6 space-y-6">
                     {result.data.updates.map((update, idx) => (
                       <div key={update.id || idx} className="relative">
                         <span className={`absolute -left-[31px] top-0.5 rounded-full p-0.5 bg-white border-2 ${idx === 0 ? 'border-orange-500 text-orange-500' : 'border-gray-300 text-gray-400'}`}>

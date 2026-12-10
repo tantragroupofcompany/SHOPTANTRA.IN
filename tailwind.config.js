@@ -6,12 +6,12 @@ export default {
     extend: {
       colors: {
         'brand-navy': {
-          DEFAULT: '#0a2540',
+          DEFAULT: '#1B3A6B',
           dark: '#030d1a',
           light: '#1e3a5f',
         },
         'brand-orange': {
-          DEFAULT: '#f76b00',
+          DEFAULT: '#FF6B00',
           hover: '#e05e00',
           light: '#fff5ed',
         },

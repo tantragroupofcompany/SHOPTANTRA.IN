@@ -1,3 +1,4 @@
+import { ProductImage } from '../components/ProductImage';
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { 
@@ -183,7 +184,7 @@ export default function Deals() {
 
                   {/* Image */}
                   <div className="relative aspect-video overflow-hidden">
-                    <img 
+                    <ProductImage
                       src={product.images[0]} 
                       alt={product.title} 
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

@@ -1,3 +1,4 @@
+import { ProductImage } from './ProductImage';
 import { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -23,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useApp } from '../context/AppContext';
-import { mockProducts, CATEGORIES_LIST } from '../data/products';
+import { CATEGORIES_LIST, type Product } from '../data/products';
 
 export function Navbar() {
   const navigate = useNavigate();
@@ -47,10 +48,11 @@ export function Navbar() {
   
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<typeof mockProducts>([]);
+  const [suggestions, setSuggestions] = useState<Pick<Product, 'id'|'title'|'category'|'price'|'images'|'seller'>[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [isListening, setIsListening] = useState(false);
 
+  const matchingCategories = CATEGORIES_LIST.filter(c => searchQuery.trim().length > 1 && c.toLowerCase().includes(searchQuery.trim().toLowerCase())).slice(0, 4);
   const searchRef = useRef<HTMLDivElement>(null);
 
   // Close suggestions on click outside
@@ -68,31 +70,33 @@ export function Navbar() {
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setSearchQuery(value);
-    if (value.trim().length > 1) {
-      const filtered = mockProducts.filter((product) =>
-        product.title.toLowerCase().includes(value.toLowerCase()) ||
-        product.category.toLowerCase().includes(value.toLowerCase())
-      ).slice(0, 5);
-      setSuggestions(filtered);
-      setShowSuggestions(true);
-    } else {
-      setSuggestions([]);
-      setShowSuggestions(false);
-    }
+    setSuggestions([]);
+    setShowSuggestions(value.trim().length > 1);
   };
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!showSuggestions || q.length < 2 || q.length > 80) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/catalogue/search?q=${encodeURIComponent(q)}`, {signal: controller.signal});
+        if (response.ok) {
+          const rows = await response.json();
+          if (!controller.signal.aborted) setSuggestions(rows);
+        }
+      } catch { /* The search form remains available when suggestions fail. */ }
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [searchQuery, showSuggestions]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (searchQuery.trim()) {
+      setMenuOpen(false);
       navigate(`/products?search=${encodeURIComponent(searchQuery.trim())}`);
       setShowSuggestions(false);
     }
-  };
-
-  const selectSuggestion = (title: string) => {
-    setSearchQuery(title);
-    navigate(`/products?search=${encodeURIComponent(title)}`);
-    setShowSuggestions(false);
   };
 
   // Voice search.
@@ -303,15 +307,16 @@ export function Navbar() {
               </form>
 
               {/* Suggestions Panel */}
-              {showSuggestions && suggestions.length > 0 && (
+              {showSuggestions && (suggestions.length > 0 || matchingCategories.length > 0) && (
                 <div className="absolute left-0 right-0 mt-1 bg-white dark:bg-brand-navy rounded-xl shadow-xl border border-gray-100 dark:border-brand-navy-light/20 z-20 py-2">
+                  {matchingCategories.map(category => <Link key={category} className="block px-4 py-2 text-sm text-brand-navy dark:text-white hover:underline" to={`/products?category=${encodeURIComponent(category)}`} onClick={() => setShowSuggestions(false)}>{category} · Browse category</Link>)}
                   {suggestions.map((item) => (
                     <button
                       key={item.id}
-                      onClick={() => selectSuggestion(item.title)}
+                      onClick={() => { setShowSuggestions(false); navigate(`/product/${item.id}`); }}
                       className="w-full text-left px-4 py-2 hover:bg-gray-50 dark:hover:bg-brand-navy-light text-sm text-gray-700 dark:text-gray-200 flex items-center gap-3 transition-colors"
                     >
-                      <img src={item.images[0]} alt={item.title} className="w-8 h-8 rounded object-cover" />
+                      <ProductImage src={item.images[0]} alt={item.title} className="w-8 h-8 rounded object-cover" />
                       <div className="flex-grow">
                         <div className="font-medium truncate">{item.title}</div>
                         <div className="text-xs text-gray-400 dark:text-gray-500">{item.category} • {item.seller}</div>
@@ -407,7 +412,7 @@ export function Navbar() {
             >
               <ShoppingCart size={18} />
               {cartItemsCount > 0 && (
-                <span className="absolute top-1 right-1 bg-brand-orange text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center">
+                <span key={cartItemsCount} className="market-count absolute top-1 right-1 bg-brand-orange text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center">
                   {cartItemsCount}
                 </span>
               )}
@@ -561,7 +566,7 @@ export function Navbar() {
 
       {/* Mobile Drawer Navigation */}
       {menuOpen && (
-        <div className="md:hidden border-t border-gray-100 dark:border-brand-navy-light/10 bg-white dark:bg-brand-navy-dark px-4 py-4 space-y-3 transition-colors duration-300">
+        <div className="market-menu max-h-[75dvh] overflow-y-auto md:hidden border-t border-gray-100 dark:border-brand-navy-light/10 bg-white dark:bg-brand-navy-dark px-4 py-4 space-y-3 transition-colors duration-300">
           
           {/* Mobile search bar */}
           <form onSubmit={handleSearchSubmit} className="relative flex items-center">

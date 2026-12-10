@@ -760,6 +760,7 @@ export default function Checkout() {
         Checkout Shipping & Payment
       </h1>
 
+      <ol aria-label="Checkout progress" className="flex gap-4 text-xs font-semibold mb-5 text-slate-600 dark:text-slate-300"><li>1 · Cart</li><li aria-current="step" className="text-orange-700 dark:text-orange-300">2 · Shipping &amp; payment</li><li>3 · Confirmation</li></ol>
       <form onSubmit={handleCheckoutSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         
         {/* Left Columns: Address & Payment Info */}

@@ -1,12 +1,14 @@
+import { ProductImage } from '../components/ProductImage';
+import { productImages } from '../lib/productImages';
 import { useState, useMemo, useEffect } from 'react';
 import { Heart, Star, Search, ChevronDown, Sparkles } from 'lucide-react';
-import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import { mockProducts, CATEGORIES_LIST, Product } from '../data/products';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../lib/supabase';
 
 export default function ProductsPage() {
-  const navigate = useNavigate();
+
   const [searchParams, setSearchParams] = useSearchParams();
   const { toggleWishlist, isInWishlist } = useApp();
 
@@ -32,20 +34,7 @@ export default function ProductsPage() {
         if (data && !error) {
           const formatted: Product[] = [];
           for (const item of data) {
-            let imagesArray: string[] = [];
-            if (item.images) {
-              try {
-                const parsed = typeof item.images === 'string' ? JSON.parse(item.images) : item.images;
-                imagesArray = Array.isArray(parsed) 
-                  ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                  : [];
-              } catch (e) {
-                console.warn('Failed to parse catalog product images:', e);
-              }
-            }
-            if (imagesArray.length === 0) {
-              imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-            }
+            const imagesArray = productImages(item.product_images ?? item.images);
 
             let variants = { colors: [], sizes: [] };
             if (item.variants) {
@@ -65,23 +54,9 @@ export default function ProductsPage() {
               }
             }
 
-            // Get seller store name
-            let sellerName = 'Tantra Store';
-            try {
-              const { data: sellerData } = await supabase
-                .from('sellers')
-                .select('store_name')
-                .eq('id', item.sellerId || item.seller_id)
-                .single();
-              if (sellerData?.store_name) {
-                sellerName = sellerData.store_name;
-              }
-            } catch (e) {
-              console.warn('Failed to fetch catalog product seller:', e);
-            }
-
+            const sellerName = item.store_name || '';
             const price = Number(item.price);
-            const comparePrice = Number(item.comparePrice || item.compare_price || price * 1.3);
+            const comparePrice = Number(item.comparePrice || item.compare_price || price);
             const discount = comparePrice > price ? Math.round(((comparePrice - price) / comparePrice) * 100) : 0;
 
             if (item.title && (item.title.toUpperCase().includes('FOREVER FACE WASH') || item.title.toUpperCase().includes('SPREY DUBAI'))) {
@@ -279,12 +254,12 @@ export default function ProductsPage() {
                 {paginatedProducts.map((p) => (
                   <div
                     key={p.id}
-                    onClick={() => navigate(`/product/${p.id}`)}
+
                     className="group bg-white dark:bg-brand-navy rounded-2xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col justify-between h-full relative cursor-pointer"
                   >
                     
                     {/* Wishlist toggle */}
-                    <button
+                    <button aria-label={`Wishlist: ${p.title}`} aria-pressed={isInWishlist(p.id)}
                       onClick={(e) => { e.stopPropagation(); toggleWishlist(p); }}
                       className={`absolute top-3 right-3 z-10 p-2 rounded-full shadow-md bg-white/90 dark:bg-brand-navy/85 hover:scale-110 active:scale-90 transition-all ${isInWishlist(p.id) ? 'text-brand-orange' : 'text-gray-400'}`}
                     >
@@ -292,8 +267,8 @@ export default function ProductsPage() {
                     </button>
 
                     {/* Image */}
-                    <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
-                      <img
+                    <Link to={`/product/${p.id}`} className="block aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
+                      <ProductImage
                         src={p.images[0]}
                         alt={p.title}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -303,14 +278,14 @@ export default function ProductsPage() {
                           -{p.discount}% OFF
                         </span>
                       )}
-                    </div>
+                    </Link>
 
                     {/* Meta info */}
                     <div className="p-3.5 sm:p-5 flex-grow flex flex-col justify-between space-y-3">
                       <div className="space-y-1">
-                        <span className="font-extrabold text-gray-800 dark:text-gray-100 text-xs sm:text-sm line-clamp-2 leading-tight block">
+                        <Link to={`/product/${p.id}`} className="font-extrabold text-gray-800 dark:text-gray-100 text-xs sm:text-sm line-clamp-2 leading-tight block">
                           {p.title}
-                        </span>
+                        </Link>
                         <span className="text-[10px] text-gray-400 dark:text-gray-500 block">Seller: {p.seller}</span>
                         <div className="flex items-center gap-1.5 mt-1">
                           {ratingStars(p.rating)}

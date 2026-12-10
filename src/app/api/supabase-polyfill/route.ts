@@ -1,3 +1,4 @@
+import { productImageEntries } from '../../../lib/productImages';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma';
@@ -492,7 +493,9 @@ export async function POST(request: Request) {
       const options: any = { where };
 
       // Handle relations and joins requested by select query string
-      if (table === 'sellers') {
+      if (table === 'products') {
+        options.include = { seller: { select: { storeName: true, logoUrl: true } } };
+      } else if (table === 'sellers') {
         options.include = { pickupAddress: true };
       } else if (table === 'reviews') {
         options.include = { product: true, user: true };
@@ -585,26 +588,15 @@ export async function POST(request: Request) {
         }
 
         if (table === 'products') {
-          // Parse image JSON to output matching product_images schema
-          let productImages: any[] = [];
-          if (row.images) {
-            try {
-              const imgs = JSON.parse(row.images);
-              productImages = imgs.map((img: any) => ({
-                url: img.url,
-                is_primary: img.isPrimary,
-              }));
-            } catch (e) {
-              console.warn('Failed to parse product images JSON:', e);
-            }
-          }
-          if (productImages.length === 0) {
-            productImages = [{ url: '/placeholder.jpg', is_primary: true }];
-          }
+          const productImages = productImageEntries(row.images);
+          if (!productImages.length) productImages.push({url: '/images/product-unavailable.svg', is_primary: true});
 
           return {
             id: row.id,
             seller_id: row.sellerId,
+            store_name: row.seller?.storeName,
+            store_logo_url: row.seller?.logoUrl,
+            variants: row.variants,
             title: row.title,
             price: row.price,
             compare_price: row.comparePrice,

@@ -1,3 +1,4 @@
+import { ProductImage } from '../components/ProductImage';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, Trash2, Tag, ArrowRight, ArrowLeft, ShieldCheck, Ticket } from 'lucide-react';
@@ -111,7 +112,7 @@ export default function Cart() {
                   
                   {/* Image & Title */}
                   <div className="col-span-6 flex gap-4">
-                    <img src={p.images?.[0] || ''} alt={p.title} className="w-16 h-16 rounded-xl object-cover border border-gray-100 dark:border-brand-navy-light/10 bg-gray-100" onError={(e) => { (e.target as any).src = 'https://placehold.co/64x64?text=NA'; }} />
+                    <ProductImage src={p.images?.[0] || ''} alt={p.title} className="w-16 h-16 rounded-xl object-cover border border-gray-100 dark:border-brand-navy-light/10 bg-gray-100" />
                     <div className="flex-grow min-w-0">
                       {isStale ? (
                         <span className="font-bold text-red-500 text-sm">{p.title}</span>

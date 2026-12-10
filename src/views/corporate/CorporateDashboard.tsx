@@ -244,7 +244,7 @@ export default function CorporateDashboard() {
           {data && activeTab === 'dashboard' && (
             <>
               {/* KPI Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              <div className="market-sequence grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
                 {[
                   { label: 'Revenue', value: formatCurrency(data.company.totalRevenue), icon: IndianRupee, color: 'text-green-400 bg-green-500/10', to: '/corporate/orders' },
                   { label: 'Orders', value: data.company.totalOrders, icon: ShoppingCart, color: 'text-blue-400 bg-blue-500/10', to: '/corporate/orders' },

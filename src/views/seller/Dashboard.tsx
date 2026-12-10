@@ -168,7 +168,7 @@ function SellerDashboard() {
         Contrast: values use text-brand-navy / dark:text-white, which stays
         readable on the white card in both themes.
       */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="market-sequence grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Link
           to="/seller/reports"
           aria-label="Gross revenue - open sales reports"

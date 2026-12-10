@@ -1,7 +1,9 @@
-import { useState, useMemo, useEffect } from 'react';
+import { ProductImage } from '../components/ProductImage';
+import { productImages } from '../lib/productImages';
+import { useRef, useState, useMemo, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { Heart, Star, ShoppingCart, Share2, Shield, Truck, RotateCcw, AlertTriangle, Check, ArrowRight } from 'lucide-react';
-import { Product } from '../types';
+import { Product } from '../data/products';
 import { useApp } from '../context/AppContext';
 import { supabase } from '../lib/supabase';
 
@@ -22,6 +24,7 @@ export default function ProductDetail() {
   const navigate = useNavigate();
   const { addToCart, toggleWishlist, isInWishlist, addNotification } = useApp();
 
+  const cartDialog = useRef<HTMLDialogElement>(null);
   const [product, setProduct] = useState<Product | null>(null);
   const [loadingProduct, setLoadingProduct] = useState(true);
   const [sellerLogo, setSellerLogo] = useState<string | null>(null);
@@ -63,17 +66,8 @@ export default function ProductDetail() {
       addNotification('Out of Stock', 'This product is currently out of stock.', 'error');
       return;
     }
-    const productImages = Array.isArray(product.images) ? product.images : [];
-    addToCart({
-      id: product.id,
-      title: product.title,
-      price: product.price,
-      image: productImages[0] || '',
-      images: productImages,
-      seller: product.seller,
-      sellerId: product.sellerId,
-      category: product.category
-    }, quantity, selectedColor, selectedSize);
+    addToCart(product, quantity, selectedColor, selectedSize);
+    cartDialog.current?.showModal();
     addNotification('Added to Cart', `${product.title} has been added to your cart.`, 'success');
   };
 
@@ -83,17 +77,7 @@ export default function ProductDetail() {
       addNotification('Out of Stock', 'This product is currently out of stock.', 'error');
       return;
     }
-    const productImages = Array.isArray(product.images) ? product.images : [];
-    addToCart({
-      id: product.id,
-      title: product.title,
-      price: product.price,
-      image: productImages[0] || '',
-      images: productImages,
-      seller: product.seller,
-      sellerId: product.sellerId,
-      category: product.category
-    }, quantity, selectedColor, selectedSize);
+    addToCart(product, quantity, selectedColor, selectedSize);
     navigate('/cart');
   };
 
@@ -125,20 +109,7 @@ export default function ProductDetail() {
 
         if (data && !error) {
           // Parse images
-          let imagesArray: string[] = [];
-          if (data.images) {
-            try {
-              const parsed = typeof data.images === 'string' ? JSON.parse(data.images) : data.images;
-              imagesArray = Array.isArray(parsed) 
-                ? parsed.map((img: any) => typeof img === 'string' ? img : (img.url || '')) 
-                : [];
-            } catch (e) {
-              console.warn('Failed to parse product images:', e);
-            }
-          }
-          if (imagesArray.length === 0) {
-            imagesArray = ['https://images.unsplash.com/photo-1578500494198-246f612d3b3d'];
-          }
+          const imagesArray = productImages(data.product_images ?? data.images);
 
           // Parse variants
           let variants = { colors: [], sizes: [] };
@@ -160,28 +131,10 @@ export default function ProductDetail() {
             }
           }
 
-          // Fetch seller store name and logo
-          let sellerName = 'Tantra Store';
-          let logoUrl = null;
-          try {
-            const { data: sellerData } = await supabase
-              .from('sellers')
-              .select('store_name, store_logo_url')
-              .eq('id', data.sellerId || data.seller_id)
-              .single();
-            if (sellerData?.store_name) {
-              sellerName = sellerData.store_name;
-            }
-            if (sellerData?.store_logo_url) {
-              logoUrl = sellerData.store_logo_url;
-            }
-          } catch (e) {
-            console.warn('Failed to fetch seller store name/logo:', e);
-          }
-          setSellerLogo(logoUrl);
-
+          const sellerName = data.store_name || '';
+          setSellerLogo(data.store_logo_url || null);
           const price = Number(data.price);
-          const comparePrice = Number(data.comparePrice || data.compare_price || price * 1.3);
+          const comparePrice = Number(data.comparePrice || data.compare_price || price);
           const discount = comparePrice > price ? Math.round(((comparePrice - price) / comparePrice) * 100) : 0;
 
           const dbProduct: Product = {
@@ -259,13 +212,13 @@ export default function ProductDetail() {
 
   useEffect(() => {
     if (product) {
-      setActiveImage(product.images[0]);
+      setActiveImage(product.images[0] || '');
       setSelectedColor(product.variants?.colors?.[0] ?? '');
       setSelectedSize(product.variants?.sizes?.[0] ?? '');
     }
   }, [product]);
 
-  const relatedProducts = useMemo(() => {
+  const relatedProducts = useMemo<Product[]>(() => {
     if (!product) return [];
     return [];
   }, [product]);
@@ -340,6 +293,12 @@ export default function ProductDetail() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 transition-colors duration-300">
       
+      <dialog ref={cartDialog} aria-label="Added to cart" className="market-drawer p-6">
+        <form method="dialog" className="text-right"><button className="px-3 py-2">Continue shopping</button></form>
+        <ShoppingCart className="my-6 text-brand-orange"/><h2 className="font-bold text-2xl">Added to your cart</h2>
+        <p className="my-4">{quantity} × {product.title}</p>
+        <Link to="/cart" className="inline-flex px-5 py-3 rounded-xl bg-brand-navy text-white">View cart</Link>
+      </dialog>
       {/* Breadcrumbs */}
       <nav className="text-xs text-gray-500 dark:text-gray-400 mb-6 flex items-center gap-1.5">
         <Link to="/" className="hover:text-brand-orange">Home</Link>
@@ -361,8 +320,8 @@ export default function ProductDetail() {
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
           >
-            <img
-              src={activeImage}
+            <ProductImage
+              loading="eager" src={activeImage}
               alt={product.title}
               className="w-full h-full object-contain"
             />
@@ -386,7 +345,7 @@ export default function ProductDetail() {
                   onClick={() => setActiveImage(img)}
                   className={`w-20 h-20 rounded-xl overflow-hidden border-2 bg-gray-50 dark:bg-brand-navy-dark ${activeImage === img ? 'border-brand-orange' : 'border-gray-100 dark:border-brand-navy-light/10'}`}
                 >
-                  <img src={img} alt={product.title} className="w-full h-full object-cover" />
+                  <ProductImage src={img} alt={product.title} className="w-full h-full object-cover" />
                 </button>
               ))}
             </div>
@@ -704,7 +663,7 @@ export default function ProductDetail() {
                 className="group bg-white dark:bg-brand-navy rounded-xl border border-gray-100 dark:border-brand-navy-light/10 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col h-full"
               >
                 <div className="aspect-square bg-gray-50 dark:bg-brand-navy-dark overflow-hidden relative">
-                  <img src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                  <ProductImage src={p.images[0]} alt={p.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                   <div className="absolute top-2 right-2 text-xs font-extrabold bg-brand-orange text-white px-2 py-0.5 rounded">
                     -{p.discount}%
                   </div>
