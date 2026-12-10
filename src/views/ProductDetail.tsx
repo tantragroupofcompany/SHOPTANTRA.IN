@@ -50,7 +50,7 @@ export default function ProductDetail() {
     const y = ((e.clientY - top) / height) * 100;
     setZoomStyle({
       display: 'block',
-      backgroundImage: `url(${activeImage})`,
+      backgroundImage: `url(${JSON.stringify(e.currentTarget.querySelector('img')?.currentSrc || activeImage)})`,
       backgroundPosition: `${x}% ${y}%`,
       backgroundSize: '200%'
     });

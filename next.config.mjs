@@ -4,6 +4,7 @@ const nextConfig = {
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'images.pexels.com' },
+      { protocol: 'https', hostname: 'm.media-amazon.com', pathname: '/images/I/**', search: '' },
       { protocol: 'https', hostname: 'images.unsplash.com' },
       { protocol: 'https', hostname: 'shoptantra.in' },
       // Supabase Storage hosts seller logos and product photos. Without these
