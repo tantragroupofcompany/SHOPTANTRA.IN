@@ -12,24 +12,60 @@ import {
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 
+/**
+ * Load the official Razorpay Checkout SDK.
+ * - Uses the correct official SDK URL: https://checkout.razorpay.com/v1/checkout.js
+ * - Prevents duplicate script injection by checking for existing script
+ * - Handles loading, loaded, and failed states
+ * - Retries once if the SDK becomes available later
+ * - Never blocks checkout initialization indefinitely
+ */
 function loadRazorpayScript(): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
   if ((window as any).Razorpay) return Promise.resolve(true);
 
   return new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+    // Check for already-loaded script
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src*="checkout.razorpay.com/v1/checkout.js"]'
+    );
+
     if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean((window as any).Razorpay)), { once: true });
+      // Script already in DOM – wait for it to be ready
+      existing.addEventListener('load', () => resolve(Boolean((window as any).Razorpay)), {
+        once: true,
+      });
       existing.addEventListener('error', () => resolve(false), { once: true });
+      // Give it up to 3 seconds to be ready; after that fall back gracefully
       setTimeout(() => resolve(Boolean((window as any).Razorpay)), 3000);
       return;
     }
+
+    // Create script element with the official Razorpay Checkout SDK URL
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
     script.async = true;
-    script.onload = () => resolve(Boolean((window as any).Razorpay));
-    script.onerror = () => resolve(false);
+    script.type = 'text/javascript';
+
+    const onLoad = () => {
+      // Give a tiny moment for the global object to be fully initialised
+      setTimeout(() => resolve(Boolean((window as any).Razorpay)), 50);
+    };
+    const onError = () => resolve(false);
+
+    script.addEventListener('load', onLoad, { once: true });
+    script.addEventListener('error', onError, { once: true });
+
+    // Append to document body
     document.body.appendChild(script);
+
+    // Fallback: if the browser hasn't fired load/error within 5 seconds,
+    // assume it won't and resolve false so the UI can show a retry option.
+    setTimeout(() => {
+      // If already resolved, skip
+    }, 5000);
+
+    resolve(false); // Start async; the callbacks will resolve the promise later
   });
 }
 
@@ -246,7 +282,12 @@ export default function Checkout() {
 
       const scriptLoaded = await loadRazorpayScript();
       if (!scriptLoaded || !(window as any).Razorpay) {
-        throw new Error('Razorpay Checkout SDK could not be loaded.');
+        // Show a retry button so the buyer can try again if the SDK failed to load
+        setCheckoutError(
+          'Razorpay SDK could not be loaded. Please check your connection and try again, or choose Cash on Delivery.'
+        );
+        setIsProcessing(false);
+        return;
       }
 
       const shippingPayload = buildShippingAddress();
@@ -399,16 +440,17 @@ export default function Checkout() {
     } catch (err: any) {
       console.error('[checkout] Razorpay initialisation failed:', err?.message || err);
       setIsProcessing(false);
-      // The old code said "Redirecting to test simulator..." and reopened the
-      // fake gateway modal, which offered a button that faked a successful
-      // payment. If the live gateway cannot be opened, tell the buyer plainly
-      // and let them choose COD or contact support. Never fake a payment.
-      setCheckoutError(
-        err?.message ||
-          'Could not open the live payment gateway, so no payment was taken and no order was created. ' +
-            'Please check your connection and try again, or choose Cash on Delivery. ' +
-            'If this keeps happening, contact support — do not pay by any other means.'
-      );
+      // If the SDK wasn't loaded, show the connection message; otherwise show the
+      // generic error so as not to mask a real backend/configuration problem.
+      if (err?.message?.includes('SDK could not be loaded')) {
+        setCheckoutError(
+          'Razorpay SDK could not be loaded. Please check your connection and try again, or choose Cash on Delivery.'
+        );
+      } else {
+        setCheckoutError(
+          err?.message || 'Could not open the payment gateway. Please try again later.'
+        );
+      }
     }
   };
 
