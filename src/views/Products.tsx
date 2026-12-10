@@ -162,7 +162,7 @@ export default function ProductsPage() {
 
     // Category
     if (selectedCategory !== 'All') {
-      result = result.filter((p) => p.category === selectedCategory);
+      result = result.filter((p) => p.category.trim().toLowerCase() === selectedCategory.trim().toLowerCase());
     }
 
     // Price

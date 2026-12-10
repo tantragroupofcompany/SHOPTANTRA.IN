@@ -58,11 +58,12 @@ const navGroups = [
 
 export function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, signOut, loading } = useAuth();
   const location = useLocation();
 
   // Enforce admin/executive authentication (FOUNDER, MD, CEO, ADMIN)
-  const userRole = profile?.role?.toUpperCase();
+  if (loading) return <p role="status" className="p-6">Loading your account…</p>;
+  const userRole = profile?.role?.toUpperCase() || '';
   if (!user || !['ADMIN', 'FOUNDER', 'MD', 'CEO'].includes(userRole)) {
     return <Navigate to="/login" replace />;
   }
