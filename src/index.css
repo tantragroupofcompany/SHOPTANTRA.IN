@@ -110,3 +110,16 @@ textarea:focus-visible {
   outline: 2px solid #f97316;
   outline-offset: 2px;
 }
+
+/* A softer shared frame for the marketplace. */
+.site-header { box-shadow: none; }
+.site-header > div:first-child { background: #1d3b36; }
+.site-header > div:nth-child(3) { background-color: #f7f5ed; }
+.dark .site-header > div:nth-child(3) { background-color: #0a2540; }
+.site-wordmark { color: #1d3b36; font-family: Georgia, serif; font-size: 20px; font-weight: 700; letter-spacing: -.06em; line-height: 1; }
+.site-wordmark > span { color: #df714b; }
+.site-wordmark small { display: block; padding-top: 4px; color: #73837b; font-family: Arial, sans-serif; font-size: 7px; font-weight: 700; letter-spacing: .23em; }
+.dark .site-wordmark { color: #fff; }
+.site-footer { background-color: #1d3b36; }
+.footer-wordmark { color: #fff; }
+.footer-wordmark small { color: #c2d1c6; }

@@ -163,7 +163,7 @@ export function Navbar() {
   const unreadNotifCount = notifications.filter(n => !n.read).length;
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-brand-navy-dark/95 backdrop-blur-md border-b border-gray-100 dark:border-brand-navy-light/20 shadow-sm transition-colors duration-300">
+    <header className="site-header sticky top-0 z-40 w-full bg-white/95 dark:bg-brand-navy-dark/95 backdrop-blur-md border-b border-gray-100 dark:border-brand-navy-light/20 shadow-sm transition-colors duration-300">
       
       {/* Top micro-bar */}
       <div className="w-full bg-gradient-to-r from-brand-navy to-brand-navy-light text-white text-xs py-2 px-4 sm:px-6 lg:px-8 flex justify-between items-center">
@@ -233,7 +233,7 @@ export function Navbar() {
           
           {/* Brand Logo */}
           <Link to="/" className="flex-shrink-0 flex items-center">
-            <img src="/SHOPTANTRA.png" alt="SHOPTANTRA" className="h-10 sm:h-14 w-auto object-contain py-0.5" />
+            <span className="site-wordmark">SHOP<span>TANTRA</span><small>THE MARKETPLACE</small></span>
           </Link>
 
           {/* Categories Dropdown & AI Smart Search Bar */}
@@ -273,7 +273,7 @@ export function Navbar() {
               <form onSubmit={handleSearchSubmit} className="relative flex items-center">
                 <input
                   type="text"
-                  placeholder="AI Smart Search: search products, brands, or categories..."
+                  placeholder="Search products, brands, or categories..."
                   value={searchQuery}
                   onChange={handleSearchChange}
                   onFocus={() => searchQuery.trim().length > 1 && setShowSuggestions(true)}
