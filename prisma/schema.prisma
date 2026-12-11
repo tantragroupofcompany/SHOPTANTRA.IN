@@ -671,3 +671,651 @@ model AuditLog {
   @@index([operation, model])
   @@index([createdAt])
 }
+
+// Shipping provider configuration model
+model ShippingProvider {
+  id            String     @id @default(uuid())
+  name          String     // e.g. Xpressbees, Delhivery, EKart Logistics, DTDC Surface, DTDC Air, Amazon Shipping, Ekart Express, Air Xpressbees, Delhivery Reverse, Delhivery Air
+  code          String     @unique // e.g. XB, DL, EKART, DTDC_S, DTDC_A, AMZ, EK_EX, AX, DL_REV, DL_A
+  isActive      Boolean    @default(true)
+  type          String     // e.g. FORWARD, REVERSE, COD
+  baseRatePrepaid Float   @default(40.0)
+  baseRateCOD    Float   @default(60.0)
+  averageDeliveryDays Int   @default(4)
+  config        Json?      // Provider-specific configuration
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([isActive])
+}
+// Shipping rate card model
+model ShippingRateCard {
+  id                String     @id @default(uuid())
+  providerId        String
+  provider          ShippingProvider? @relation(fields: [providerId], references: [id], onDelete: SET NULL)
+  zoneId            String
+  zone              ShippingZone? @relation(fields: [zoneId], references: [id], onDelete: SET NULL)
+  weightFrom        Float      // Starting weight (kg) for this rate slab
+  weightTo          Float?     // Ending weight (kg) for this rate slab; null = unlimited upper bound
+  ratePrepaid       Float      // Base prepaid rate
+  rateCOD           Float      // COD charge added to prepaid rate
+  isActive          Boolean    @default(true)
+  effectiveFrom     DateTime   @default(now())
+  effectiveTo       DateTime?  // null = currently active
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  @@index([providerId, zoneId, weightFrom])
+  @@index([isActive])
+  @@index([effectiveFrom])
+}
+// Shipping weight slab model
+model ShippingWeightSlab {
+  id            String     @id @default(uuid())
+  carrierName   String     // e.g. Xpressbees, Delhivery, EKart Logistics
+  weightFrom    Float      // Starting weight (kg)
+  weightTo      Float?     // Ending weight (kg); null = unlimited upper bound
+  additionalRate Float     // Additional charge per slab increment
+  slabIncrement Float     @default(0.5) // Weight increment in kg (e.g., every 0.5kg)
+  isActive      Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([carrierName, isActive])
+}
+// Shipment tracking event model
+model ShipmentTrackingEvent {
+  id                String     @id @default(uuid())
+  shipmentId        String
+  shipment          Shipment   @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  eventType         String     // e.g. ORDER_CREATED, SHIPMENT_CREATED, PICKUP_SCHEDULED, PICKUP_COMPLETED, IN_TRANSIT, REACHED_DESTINATION_HUB, OUT_FOR_DELIVERY, DELIVERED, DELIVERY_FAILED, RTO_INITIATED, RTO_DELIVERED, SHIPMENT_CANCELLED
+  providerEventId   String?    // External provider's event ID
+  status            String     // Current order status
+  location          String?    // Location/hub name
+  description       String?    // Human-readable description
+  timestamp         DateTime   @default(now())
+  providerResponse  Json?      // Raw provider response for debugging
+  createdAt         DateTime   @default(now())
+
+  @@index([shipmentId, eventType])
+  @@index([timestamp])
+}
+model ShippingZone {
+  id            String     @id @default(uuid())
+  name          String     // e.g. Within City, Within State, Regional, Metro to Metro, Rest of India, North East / Jammu & Kashmir
+  pincodePattern String?   // Pattern or specific pincodes covered
+  isMetro       Boolean    @default(false)
+  region        String?    // e.g. "North", "South", "East", "West", "Central"
+  isActive      Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([isActive])
+}
+// Shipping expense model
+model ShippingExpense {
+  id                String     @id @default(uuid())
+  orderId           String
+  order             Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sellerId          String
+  seller            Seller     @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  buyerId           String
+  buyer             User       @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  shipmentId        String?
+  shipment          Shipment?  @relation(fields: [shipmentId], references: [id], onDelete: SET NULL)
+  carrierName       String     // Name of the courier carrier
+  awbNumber         String?
+  shippingWeight    Float      // Actual shipping weight in kg
+  zone              ShippingZone?
+  baseShippingCharge Float     // Base shipping charge
+  additionalWeightCharge Float   // Additional weight charge
+  codCharge         Float      // COD charge
+  taxAmount         Float      // Tax amount
+  reverseShippingCharge Float   // Reverse shipping charge for returns
+  actualCarrierInvoice Float   // Actual carrier invoice amount
+  totalExpense      Float      // Total shipping expense
+  currency          String     @default("INR")
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  @@index([orderId])
+  @@index([sellerId])
+  @@index([createdAt])
+}
+// Shipping invoice model
+model ShippingInvoice {
+  id                String     @id @default(uuid())
+  invoiceNumber     String     @unique
+  shipmentId        String     @unique
+  shipment          Shipment   @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  carrierName       String
+  awbNumber         String
+  orderId           String
+  sellerId          String
+  buyerId           String
+  shippingWeight    Float
+  zone              ShippingZone?
+  baseShippingCharge Float
+  additionalWeightCharge Float
+  codCharge         Float
+  taxAmount         Float
+  reverseShippingCharge Float
+  actualCarrierInvoice Float
+  totalAmount       Float
+  invoiceDate       DateTime   @default(now())
+  pdfUrl            String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  @@index([shipmentId])
+  @@index([invoiceDate])
+}
+// Product review model (extends existing Review)
+model ProductReview {
+  id                String   @id @default(uuid())
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating            Int      // 1-5 stars
+  title             String?  // Review title
+  comment           String?  // Written review
+  status            String   @default("pending") // pending, approved, rejected, quarantined
+  sellerResponse    String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // One review per buyer per product: prevents duplicate / spam submissions.
+  @@unique([productId, userId])
+}
+// Product review image model
+model ProductReviewImage {
+  id                String   @id @default(uuid())
+  reviewId          String
+  review            ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  imageUrl          String     // Securely stored image path/URL
+  imageKey          String     // Storage bucket key
+  uploadStatus      String     @default("pending") // pending, processed, failed
+  uploadedAt        DateTime   @default(now())
+
+  @@index([reviewId])
+}
+// Review moderation model
+model ReviewModeration {
+  id                String   @id @default(uuid())
+  reviewId          String
+  review            ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  moderatorId       String?   // Admin/moderator who handled it
+  action            String     // e.g. APPROVE, REJECT, QUARANTINE, SPAM
+  reason            String?    // Human-readable reason
+  resolvedAt        DateTime?
+  createdAt         DateTime @default(now())
+
+  @@index([reviewId])
+}
+// Review helpful vote model
+model ReviewHelpfulVote {
+  id                String   @id @default(uuid())
+  reviewId          String
+  review            ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  userId            String    // voter ID (can be anonymous or logged-in)
+  ipAddress         String?   // For duplicate prevention
+  userAgent         String?   // For duplicate prevention
+  createdAt         DateTime @default(now())
+
+  @@index([reviewId, userId])
+  @@index([reviewId, ipAddress])
+}
+// Shipping webhook event model
+model ShippingWebhookEvent {
+  id                String   @id @default(uuid())
+  provider          String     // e.g. Xpressbees, Delhivery, EKart
+  providerShipmentId String?  // External provider's shipment ID
+  eventType         String     // e.g. shipment_created, pickup_scheduled, out_for_delivery, delivered, rto_initiated, rto_delivered, shipment_cancelled
+  eventStatus       String     // e.g. success, failed
+  orderId           String
+  order             Order?     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payload           Json?
+  signatureVerified Boolean  @default(false)
+  processed         Boolean    @default(false)
+  processedAt       DateTime?
+  createdAt         DateTime @default(now())
+
+  @@index([provider, providerShipmentId])
+  @@index([eventType])
+  @@index([processed])
+}
+// ============================================================================
+// FEATURE 5 — Seller rejection & 24-hour reapplication
+// ============================================================================
+model SellerReapplication {
+  id             String   @id @default(uuid())
+  sellerId       String
+  seller         Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  rejectionReason String?
+  rejectedAt     DateTime   @default(now())
+  eligibleAt     DateTime?
+  status         String   @default("REJECTED")
+  applicationData Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([sellerId])
+  @@index([status])
+  @@index([eligibleAt])
+}
+
+model SellerRejectionHistory {
+  id            String   @id @default(uuid())
+  sellerId      String
+  seller        Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  rejectionId   String?
+  reason        String
+  rejectedAt    DateTime @default(now())
+  rejectedBy    String?
+  createdAt     DateTime @default(now())
+
+  @@index([sellerId])
+  @@index([rejectedAt])
+}
+
+// ============================================================================
+// FEATURE 11 — Seller 15% commission agreement + email
+// ============================================================================
+model SellerCommissionAgreement {
+  id               String   @id @default(uuid())
+  sellerId         String   @unique
+  seller           Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  sellerName       String
+  businessName     String
+  sellerIdRef      String
+  agreementDate    DateTime @default(now())
+  commissionPercent Float   @default(15.0)
+  commissionBase   String
+  settlementRules  String
+  refundCancellationTreatment String
+  taxTreatment     String
+  sellerResponsibilities String
+  shopTantraResponsibilities String
+  status           String   @default("PENDING")
+  version          Int      @default(1)
+  pdfUrl           String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([sellerId])
+  @@index([status])
+}
+
+model SellerAgreementAcceptance {
+  id                String   @id @default(uuid())
+  agreementId       String
+  agreement         SellerCommissionAgreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
+  sellerId          String
+  acceptedAt        DateTime @default(now())
+  accepted          Boolean  @default(false)
+  ipAddress         String?
+  userAgent         String?
+  version           Int
+  createdAt         DateTime @default(now())
+
+  @@index([agreementId])
+  @@index([sellerId])
+}
+// ============================================================================
+// FEATURE 10 — GST invoices (COD + Prepaid) — line items + numbering
+// ============================================================================
+model InvoiceItem {
+  id             String   @id @default(uuid())
+  invoiceId      String
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  orderItemId    String?
+  productName    String
+  hsnSac         String?
+  quantity       Float
+  unitPrice      Float
+  taxableValue   Float
+  gstRate        Float
+  cgst           Float    @default(0)
+  sgst           Float    @default(0)
+  igst           Float    @default(0)
+  totalAmount    Float
+  createdAt      DateTime @default(now())
+
+  @@index([invoiceId])
+  @@index([orderItemId])
+}
+
+model InvoiceSequence {
+  id          String @id @default(uuid())
+  prefix      String @default("INV")
+  year        Int
+  lastNumber  Int    @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@unique([prefix, year])
+}
+
+// ============================================================================
+// FEATURE 15 — Multiple product images (4-5 per product)
+// ============================================================================
+model ProductImage {
+  id           String   @id @default(uuid())
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  imageUrl     String
+  imageKey     String
+  altText      String?
+  isMain       Boolean  @default(false)
+  sortOrder    Int      @default(0)
+  uploadedAt   DateTime @default(now())
+
+  @@index([productId])
+  @@index([isMain])
+}
+// ============================================================================
+// FEATURE 14 — Bulk product listing (CSV / XLSX)
+// ============================================================================
+model BulkProductImport {
+  id           String   @id @default(uuid())
+  sellerId     String
+  seller       Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  fileName     String
+  fileKey      String
+  status       String   @default("UPLOADED")
+  totalRows    Int      @default(0)
+  validRows    Int      @default(0)
+  errorRows    Int      @default(0)
+  errorReportKey String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  rows         BulkProductImportRow[]
+
+  @@index([sellerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model BulkProductImportRow {
+  id             String   @id @default(uuid())
+  importId       String
+  import         BulkProductImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  rowNumber      Int
+  productName    String?
+  sku            String?
+  category       String?
+  subcategory    String?
+  description    String?
+  price          Float?
+  mrp            Float?
+  discount       Float?
+  stock          Int?
+  weight         Float?
+  dimensions     String?
+  hsnCode        String?
+  gstConfig      String?
+  imageUrls      String?
+  status         String   @default("PENDING")
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  @@index([importId])
+  @@index([status])
+}
+// ============================================================================
+// FEATURE 12 — Careers & Team corporate management
+// ============================================================================
+model CareerJob {
+  id             String   @id @default(uuid())
+  title          String
+  department     String?
+  location       String?
+  employmentType String?
+  salaryRange    String?
+  jobDescription String?
+  eligibility    String?
+  applicationDeadline DateTime?
+  isPublished    Boolean  @default(false)
+  createdBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  applications   JobApplication[]
+
+  @@index([isPublished])
+  @@index([createdAt])
+}
+
+model JobApplication {
+  id           String   @id @default(uuid())
+  jobId        String
+  job          CareerJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  name         String
+  email        String
+  phone        String?
+  resumeKey    String?
+  coverLetter  String?
+  status       String   @default("NEW")
+  appliedAt    DateTime @default(now())
+  reviewedBy   String?
+  reviewedAt   DateTime?
+  notes        String?
+
+  @@index([jobId])
+  @@index([status])
+  @@index([email])
+}
+
+model TeamMember {
+  id             String   @id @default(uuid())
+  name           String
+  designation    String?
+  department     String?
+  profilePhotoKey String?
+  profilePhotoUrl String?
+  bio            String?
+  email          String?
+  phone          String?
+  isPublished    Boolean  @default(false)
+  displayOrder   Int      @default(0)
+  createdBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([isPublished])
+  @@index([department])
+}
+// ============================================================================
+// FEATURE 4/6/7 — AI Chatbot, Corporate AI Knowledge, AI Calling
+// ============================================================================
+model AIKnowledgeSource {
+  id           String   @id @default(uuid())
+  title        String
+  category     String
+  content      String
+  sourceType   String   @default("text")
+  sourceUrl    String?
+  isActive     Boolean  @default(true)
+  accessLevel  String   @default("public")
+  createdBy    String?
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
+
+  @@index([category])
+  @@index([accessLevel])
+  @@index([isActive])
+}
+
+model AIConversation {
+  id           String   @id @default(uuid())
+  userId       String?
+  sessionId    String
+  role         String
+  title        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  messages     AIMessage[]
+
+  @@index([userId])
+  @@index([sessionId])
+  @@index([role])
+}
+
+model AIMessage {
+  id           String   @id @default(uuid())
+  conversationId String
+  conversation AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       String
+  content      String
+  sources      String?
+  createdAt    DateTime @default(now())
+
+  @@index([conversationId])
+}
+
+model AIUsageLog {
+  id           String   @id @default(uuid())
+  userId       String?
+  sessionId    String
+  role         String
+  query        String?
+  responseTimeMs Int?
+  tokensUsed   Int?
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([role])
+  @@index([createdAt])
+}
+// ============================================================================
+// FEATURE 7 — AI Voice Calling (buyer order confirmation)
+// ============================================================================
+model AICall {
+  id              String   @id @default(uuid())
+  orderId         String
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  buyerId         String
+  buyer           User     @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  phoneNumber     String
+  language        String   @default("en")
+  status          String   @default("PENDING")
+  confirmation    String?
+  callerId        String?
+  attempt         Int      @default(1)
+  maxAttempts     Int      @default(3)
+  lastCalledAt    DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([orderId])
+  @@index([buyerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model AICallConsent {
+  id            String   @id @default(uuid())
+  buyerId       String   @unique
+  buyer         User     @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  consented     Boolean  @default(false)
+  consentedAt   DateTime?
+  optOutAt      DateTime?
+  ipAddress     String?
+  userAgent     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+// ============================================================================
+// FEATURE 17 — Seller paid advertisement & product promotion
+// ============================================================================
+model SellerAdCampaign {
+  id             String   @id @default(uuid())
+  sellerId       String
+  seller         Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  name           String
+  package        String
+  budget         Float
+  spent          Float    @default(0)
+  startDate      DateTime
+  endDate        DateTime
+  status         String   @default("PENDING")
+  approvedBy     String?
+  approvedAt     DateTime?
+  impressions    Int      @default(0)
+  clicks         Int      @default(0)
+  conversions    Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  products       SellerAdProduct[]
+
+  @@index([sellerId])
+  @@index([status])
+  @@index([startDate])
+  @@index([endDate])
+}
+
+model SellerAdProduct {
+  id            String   @id @default(uuid())
+  campaignId    String
+  campaign      SellerAdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  promotedAt    DateTime @default(now())
+
+  @@index([campaignId])
+  @@index([productId])
+}
+
+model SellerAdPayment {
+  id             String   @id @default(uuid())
+  campaignId     String
+  campaign       SellerAdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  sellerId       String
+  amount         Float
+  currency       String   @default("INR")
+  paymentId      String?
+  status         String   @default("PENDING")
+  createdAt      DateTime @default(now())
+
+  @@index([campaignId])
+  @@index([sellerId])
+  @@index([status])
+}
+// ============================================================================
+// FEATURE 18 — Newsletter email automation
+// ============================================================================
+model NewsletterDelivery {
+  id             String   @id @default(uuid())
+  subscriberId   String
+  subscriber     NewsletterSubscription @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+  email          String
+  subject        String
+  status         String   @default("PENDING")
+  providerMessageId String?
+  sentAt         DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([subscriberId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// FEATURE 16 — Corporate audit log (cross-cutting)
+// ============================================================================
+model CorporateAuditLog {
+  id        String   @id @default(uuid())
+  operation String
+  model     String
+  targetId  String?
+  actorId   String?
+  actorRole String?
+  reason    String?
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+
+  @@index([operation])
+  @@index([model])
+  @@index([actorId])
+  @@index([createdAt])
+}
